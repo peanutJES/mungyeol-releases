@@ -6,9 +6,9 @@
 
 | 운영체제 | 설치 파일 |
 | --- | --- |
-| Windows x64 | [문결 2.6.4 설치판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.4/Mungyeol-Setup-2.6.4.exe) |
-| macOS · Apple Silicon / Intel 공용 | [문결 2.6.4 DMG](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.4/Mungyeol-2.6.4-mac.dmg) |
-| Android | [문결 2.6.4 APK 시험판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.4/Mungyeol-2.6.4-android.apk) |
+| Windows x64 | [문결 2.6.6 설치판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.6/Mungyeol-Setup-2.6.6.exe) |
+| macOS · Apple Silicon / Intel 공용 | [문결 2.6.6 DMG](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.6/Mungyeol-2.6.6-mac.dmg) |
+| Android | [문결 2.6.6 APK 시험판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.6/Mungyeol-2.6.6-android.apk) |
 
 [최신 릴리스와 변경 내역](https://github.com/peanutJES/mungyeol-releases/releases/latest)
 
@@ -24,13 +24,15 @@ Android에서는 최신 판을 앱 안에서 확인하고 APK를 내려받아 �
 
 Windows·macOS판은 한글 문서의 각주 번호와 본문을 원문의 첫 문단 안에 함께 표시합니다. 문서에 지정된 글꼴, 글자 크기, 줄 간격, 문단 앞 간격과 들여쓰기를 반영하며 구분선과 함께 해당 쪽 아래에 배치합니다. 각주가 있는 쪽에서 본문 문단이 통째로 다음 쪽에 넘어가 큰 공백이 생기던 문제도 수정했습니다. 글꼴과 문서에 따라 한글 2024와 줄·쪽 경계가 일부 다를 수 있습니다.
 
-PC에서는 기존 HWPX를 닫을 때 **저장**을 누르면 기존 위치에 저장합니다. 처음 덮어쓰기 전 같은 폴더에 `문결 원본 백업`을 만듭니다. 새 문서, HWP 변환, 읽기 전용 파일은 저장 위치를 따로 선택합니다.
+PC에서는 기존 HWPX를 닫을 때 **저장**을 누르면 기존 위치에 저장합니다. 처음 덮어쓰기 전 같은 폴더에 `문결 원본 백업`을 만듭니다. HWP·TXT처럼 변환이 필요한 문서는 원본과 같은 폴더에 HWPX로 저장합니다. 같은 이름의 HWPX가 있거나 해당 폴더에 쓸 수 없으면 저장 위치를 선택할 수 있습니다. 새 문서와 읽기 전용 HWPX는 저장 위치를 직접 선택합니다.
 
-## AI 교정과 피어리뷰 (Windows·macOS)
+빈 문단에 커서를 두고 도구 모음의 글자 크기(pt)를 바꾸면 그 빈 줄의 높이를 조절할 수 있습니다. 웹 주소 뒤에서 Enter를 누르면 주소가 링크로 바뀝니다.
+
+## AI 교정과 피어리뷰
 
 **AI 교정**은 일반 문서에서 어색한 구절과 그 이유, 수정안을 짝지어 보여 줍니다. 두 AI 기능 모두 글쓴이의 어휘와 말투, 수치와 인용을 보존하는 한국어 글쓰기 기준을 사용합니다. 결과를 누르면 원문으로 이동하며 직접 선택한 제안만 적용합니다. 맞춤법·띄어쓰기는 별도 검사입니다.
 
-**AI 논리 검토**는 다섯 심사자 역할(독창성, 엄밀성, 명확성, 영향력, 한계)에 나눠 평가합니다. 사용할 AI와 검토 범위를 고르고 시작하세요. 심사 의견과 종합 리뷰에서 본문 근거로 이동할 수 있습니다. 한 모델을 선택하면 같은 모델이 다섯 역할을 따로 맡습니다. 원고와 사용자가 제공한 자료를 기준으로 검토하며 외부 문헌을 자동 검증하지는 않습니다. Android 시험판에서는 이 AI 연결을 제공하지 않습니다.
+**AI 논리 검토**는 다섯 심사자 역할(독창성, 엄밀성, 명확성, 영향력, 한계)에 나눠 평가합니다. 사용할 AI와 검토 범위를 고르고 시작하세요. 심사 의견과 종합 리뷰에서 본문 근거로 이동할 수 있습니다. 한 모델을 선택하면 같은 모델이 다섯 역할을 따로 맡습니다. 원고와 사용자가 제공한 자료를 기준으로 검토하며 외부 문헌을 자동 검증하지는 않습니다. Android에서는 AI 연결에 클라우드 공급자의 API 키를 등록한 뒤 글 교정과 피어리뷰를 사용할 수 있습니다.
 
 합성 문서로 본 기능 예시입니다.
 
