@@ -10,7 +10,7 @@
 | macOS · Apple Silicon / Intel | 공개 배포 준비 중 |
 | Android | 공개 배포 준비 중 |
 
-Windows에서는 내려받은 `Mungyeol-Setup-2.5.0.exe`를 실행하고 화면의 안내를 따르세요. 설치 후 `.hwp`, `.hwpx`, `.txt`, `.md` 파일의 **연결 프로그램**에서 문결을 선택할 수 있습니다.
+Windows에서는 내려받은 `Mungyeol-Setup-2.5.0.exe`를 실행하고 화면의 안내를 따르세요. 기존 문결이 설치되어 있으면 같은 설치 범위와 위치에 새 버전을 설치하세요. 설치 후 `.hwp`, `.hwpx`, `.txt`, `.md` 파일의 **연결 프로그램**에서 문결을 선택할 수 있습니다.
 
 [최신 버전의 변경 내역과 파일 검증값](https://github.com/peanutJES/mungyeol-releases/releases/latest)
 
