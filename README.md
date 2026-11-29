@@ -6,9 +6,9 @@
 
 | 운영체제 | 설치 파일 |
 | --- | --- |
-| Windows x64 | [문결 2.6.6 설치판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.6/Mungyeol-Setup-2.6.6.exe) |
-| macOS · Apple Silicon / Intel 공용 | [문결 2.6.6 DMG](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.6/Mungyeol-2.6.6-mac.dmg) |
-| Android | [문결 2.6.6 APK 시험판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.6/Mungyeol-2.6.6-android.apk) |
+| Windows x64 | [문결 2.6.7 설치판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.7/Mungyeol-Setup-2.6.7.exe) |
+| macOS · Apple Silicon / Intel 공용 | [문결 2.6.7 DMG](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.7/Mungyeol-2.6.7-mac.dmg) |
+| Android | [문결 2.6.7 APK 시험판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.7/Mungyeol-2.6.7-android.apk) |
 
 [최신 릴리스와 변경 내역](https://github.com/peanutJES/mungyeol-releases/releases/latest)
 
