@@ -6,9 +6,9 @@
 
 | 운영체제 | 설치 파일 |
 | --- | --- |
-| Windows x64 | [문결 2.6.3 설치판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.3/Mungyeol-Setup-2.6.3.exe) |
-| macOS · Apple Silicon / Intel 공용 | [문결 2.6.3 DMG](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.3/Mungyeol-2.6.3-mac.dmg) |
-| Android | [문결 2.6.3 APK 시험판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.3/Mungyeol-2.6.3-android.apk) |
+| Windows x64 | [문결 2.6.4 설치판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.4/Mungyeol-Setup-2.6.4.exe) |
+| macOS · Apple Silicon / Intel 공용 | [문결 2.6.4 DMG](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.4/Mungyeol-2.6.4-mac.dmg) |
+| Android | [문결 2.6.4 APK 시험판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.4/Mungyeol-2.6.4-android.apk) |
 
 [최신 릴리스와 변경 내역](https://github.com/peanutJES/mungyeol-releases/releases/latest)
 
@@ -18,11 +18,23 @@ Windows 설치판을 실행하면 기존 설치 위치에 업데이트할 수 �
 
 macOS DMG 하나에 Apple Silicon과 Intel 버전이 함께 들어 있습니다. DMG를 열고 문결을 응용 프로그램 폴더로 옮기세요. 현재 macOS판은 Apple 개발자 공증을 받지 않은 시험 배포판입니다.
 
-Android APK는 시험판입니다. HWPX의 기본 텍스트와 글꼴 서식을 가져오며 저장 형식은 문결 문서(.mgy)입니다. 이전 APK와 서명이 다르면 덮어 설치가 제한됩니다. 중요한 문서는 내보내 보관하세요.
+Android에서는 최신 판을 앱 안에서 확인하고 APK를 내려받아 시스템 설치 화면으로 넘깁니다. 2.6.4부터 같은 전용 키로 서명합니다. 이전 시험판과 서명이 달라 덮어 설치가 거부되면, **먼저 문서(.mgy)를 기기 바깥이나 파일 앱에 내보내 보관**하세요. 기존 앱을 지우면 앱 내부 설정과 자료가 사라질 수 있습니다. HWPX는 가져올 수 있고, 편집한 문서는 .mgy로 저장합니다. 쓰기 권한이 있는 기존 .mgy는 같은 위치에 저장할 수 있습니다.
 
 ## 각주 표시
 
-Windows·macOS판은 한글 문서의 각주 번호와 본문을 원문의 첫 문단 안에 함께 표시합니다. 문서에 지정된 글꼴, 글자 크기, 줄 간격, 문단 앞 간격과 들여쓰기를 반영하며 구분선과 함께 해당 쪽 아래에 배치합니다. 2.6.3에서 번호가 본문 위로 떨어지는 문제와 문단 좌우 여백이 빠지는 문제를 수정했습니다.
+Windows·macOS판은 한글 문서의 각주 번호와 본문을 원문의 첫 문단 안에 함께 표시합니다. 문서에 지정된 글꼴, 글자 크기, 줄 간격, 문단 앞 간격과 들여쓰기를 반영하며 구분선과 함께 해당 쪽 아래에 배치합니다. 각주가 있는 쪽에서 본문 문단이 통째로 다음 쪽에 넘어가 큰 공백이 생기던 문제도 수정했습니다. 글꼴과 문서에 따라 한글 2024와 줄·쪽 경계가 일부 다를 수 있습니다.
+
+PC에서는 기존 HWPX를 닫을 때 **저장**을 누르면 기존 위치에 저장합니다. 처음 덮어쓰기 전 같은 폴더에 `문결 원본 백업`을 만듭니다. 새 문서, HWP 변환, 읽기 전용 파일은 저장 위치를 따로 선택합니다.
+
+## AI 교정과 피어리뷰 (Windows·macOS)
+
+**AI 교정**은 일반 문서에서 어색한 구절과 그 이유, 수정안을 짝지어 보여 줍니다. 두 AI 기능 모두 글쓴이의 어휘와 말투, 수치와 인용을 보존하는 한국어 글쓰기 기준을 사용합니다. 결과를 누르면 원문으로 이동하며 직접 선택한 제안만 적용합니다. 맞춤법·띄어쓰기는 별도 검사입니다.
+
+**AI 논리 검토**는 다섯 심사자 역할(독창성, 엄밀성, 명확성, 영향력, 한계)에 나눠 평가합니다. 사용할 AI와 검토 범위를 고르고 시작하세요. 심사 의견과 종합 리뷰에서 본문 근거로 이동할 수 있습니다. 한 모델을 선택하면 같은 모델이 다섯 역할을 따로 맡습니다. 원고와 사용자가 제공한 자료를 기준으로 검토하며 외부 문헌을 자동 검증하지는 않습니다. Android 시험판에서는 이 AI 연결을 제공하지 않습니다.
+
+합성 문서로 본 기능 예시입니다.
+
+[AI 교정 결과와 원문 이동](docs/demo-writing-review.png) · [본문 옆 피어 리뷰와 근거 문단](docs/demo-peer-review.png)
 
 ## 글꼴 추가와 대체
 
@@ -33,6 +45,8 @@ Windows·macOS판은 한글 문서의 각주 번호와 본문을 원문의 첫 �
 표 안에서 칸을 선택한 뒤 표 탭의 셀 배경에서 견본 색이나 직접 고른 색을 적용할 수 있습니다. 여러 칸은 Ctrl(macOS는 ⌘) 또는 Shift로 선택하며 채우기 없음으로 색을 지울 수 있습니다.
 
 표 탭의 표 크기에서 너비와 높이를 mm로 지정할 수 있습니다. 열 너비 비율과 병합 칸을 유지하며 내용에 필요한 최소 높이를 확보합니다.
+
+표 손잡이를 끌면 표 전체 크기가 바뀝니다. 칸을 선택한 뒤 Ctrl+방향키로 해당 열·행의 크기를 조절하고, Shift+방향키로는 해당 칸과 이웃 칸의 경계만 조절합니다. Alt+방향키는 이웃 열·행과 크기를 나눠 표 전체 크기를 유지합니다.
 
 AI가 만든 표는 대화 창에서 미리 본 뒤 표로 넣기를 누르세요. 색을 지정한 HTML 표와 마크다운 표를 지원하며 칸 배경색은 HWPX로 저장한 뒤에도 유지됩니다.
 
