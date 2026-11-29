@@ -6,9 +6,9 @@
 
 | 운영체제 | 설치 파일 |
 | --- | --- |
-| Windows x64 | [문결 2.6.2 설치판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.2/Mungyeol-Setup-2.6.2.exe) |
-| macOS · Apple Silicon / Intel 공용 | [문결 2.6.2 DMG](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.2/Mungyeol-2.6.2-mac.dmg) |
-| Android | [문결 2.6.2 APK 시험판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.2/Mungyeol-2.6.2-android.apk) |
+| Windows x64 | [문결 2.6.3 설치판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.3/Mungyeol-Setup-2.6.3.exe) |
+| macOS · Apple Silicon / Intel 공용 | [문결 2.6.3 DMG](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.3/Mungyeol-2.6.3-mac.dmg) |
+| Android | [문결 2.6.3 APK 시험판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.3/Mungyeol-2.6.3-android.apk) |
 
 [최신 릴리스와 변경 내역](https://github.com/peanutJES/mungyeol-releases/releases/latest)
 
@@ -19,6 +19,10 @@ Windows 설치판을 실행하면 기존 설치 위치에 업데이트할 수 �
 macOS DMG 하나에 Apple Silicon과 Intel 버전이 함께 들어 있습니다. DMG를 열고 문결을 응용 프로그램 폴더로 옮기세요. 현재 macOS판은 Apple 개발자 공증을 받지 않은 시험 배포판입니다.
 
 Android APK는 시험판입니다. HWPX의 기본 텍스트와 글꼴 서식을 가져오며 저장 형식은 문결 문서(.mgy)입니다. 이전 APK와 서명이 다르면 덮어 설치가 제한됩니다. 중요한 문서는 내보내 보관하세요.
+
+## 각주 표시
+
+Windows·macOS판은 한글 문서의 각주 번호와 본문을 원문의 첫 문단 안에 함께 표시합니다. 문서에 지정된 글꼴, 글자 크기, 줄 간격, 문단 앞 간격과 들여쓰기를 반영하며 구분선과 함께 해당 쪽 아래에 배치합니다. 2.6.3에서 번호가 본문 위로 떨어지는 문제와 문단 좌우 여백이 빠지는 문제를 수정했습니다.
 
 ## 글꼴 추가와 대체
 
