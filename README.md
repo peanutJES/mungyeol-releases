@@ -6,9 +6,9 @@
 
 | 운영체제 | 설치 파일 |
 | --- | --- |
-| Windows x64 | [문결 2.6.9 설치판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.9/Mungyeol-Setup-2.6.9.exe) |
-| macOS · Apple Silicon / Intel 공용 | [문결 2.6.9 DMG](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.9/Mungyeol-2.6.9-mac.dmg) |
-| Android | [문결 2.6.9 APK 시험판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.9/Mungyeol-2.6.9-android.apk) |
+| Windows x64 | [문결 2.6.10 설치판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.10/Mungyeol-Setup-2.6.10.exe) |
+| macOS · Apple Silicon / Intel 공용 | [문결 2.6.10 DMG](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.10/Mungyeol-2.6.10-mac.dmg) |
+| Android | [문결 2.6.10 APK 시험판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.10/Mungyeol-2.6.10-android.apk) |
 
 [최신 릴리스와 변경 내역](https://github.com/peanutJES/mungyeol-releases/releases/latest)
 
@@ -25,6 +25,12 @@ Android에서는 최신 판을 앱 안에서 확인하고 APK를 내려받아 �
 Android에서는 폴더블 화면을 접거나 펼쳐도 같은 문서를 이어서 편집합니다. KoPub·KoPubWorld 바탕체와 돋움체, Pretendard가 APK에 들어 있어 오프라인에서도 사용할 수 있습니다. 글꼴 관리에서 사용 조건을 볼 수 있습니다.
 
 Android에서 AI 옆 더보기(…)를 열면 도구를 이름으로 검색할 수 있습니다. AI 첫 화면에서 교정과 논리 검토를 바로 열 수 있습니다. 본문, 검색어, 숫자 입력칸을 직접 누르면 키보드가 열립니다.
+
+## 배율과 두 쪽 보기
+
+하단의 `−`와 `+` 사이 막대를 끌면 배율이 바로 바뀝니다. 배율 숫자를 누르면 10~500% 범위에서 135%처럼 직접 입력하거나 폭 맞춤과 쪽 맞춤을 고를 수 있습니다.
+
+Android에서는 하단의 두 쪽 보기 버튼을 누르거나 **더보기(…) → 보기 → 확대/축소 → 두 쪽 → 설정**을 선택하세요. 폴더블 화면을 접거나 펼칠 때 폭 맞춤 배율을 다시 계산합니다. 맞쪽은 첫 쪽을 오른쪽에 표시합니다. 본문이 한 단인 문서에서 쪽을 나란히 볼 수 있습니다. 여러 쪽을 고르면 데스크톱에서 가로·세로 쪽 수를 정할 수 있고, 행 배치를 지원하지 않는 구형 Android WebView에서는 한 줄로 표시합니다.
 
 ## 표·차트 크기와 본문 배치
 
