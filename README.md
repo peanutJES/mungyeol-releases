@@ -6,9 +6,9 @@
 
 | 운영체제 | 설치 파일 |
 | --- | --- |
-| Windows x64 | [문결 2.6.7 설치판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.7/Mungyeol-Setup-2.6.7.exe) |
-| macOS · Apple Silicon / Intel 공용 | [문결 2.6.7 DMG](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.7/Mungyeol-2.6.7-mac.dmg) |
-| Android | [문결 2.6.7 APK 시험판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.7/Mungyeol-2.6.7-android.apk) |
+| Windows x64 | [문결 2.6.8 설치판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.8/Mungyeol-Setup-2.6.8.exe) |
+| macOS · Apple Silicon / Intel 공용 | [문결 2.6.8 DMG](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.8/Mungyeol-2.6.8-mac.dmg) |
+| Android | [문결 2.6.8 APK 시험판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.8/Mungyeol-2.6.8-android.apk) |
 
 [최신 릴리스와 변경 내역](https://github.com/peanutJES/mungyeol-releases/releases/latest)
 
@@ -20,7 +20,11 @@ macOS DMG 하나에 Apple Silicon과 Intel 버전이 함께 들어 있습니다.
 
 Android에서는 최신 판을 앱 안에서 확인하고 APK를 내려받아 시스템 설치 화면으로 넘깁니다. 2.6.4부터 같은 전용 키로 서명합니다. 이전 시험판과 서명이 달라 덮어 설치가 거부되면, **먼저 문서(.mgy)를 기기 바깥이나 파일 앱에 내보내 보관**하세요. 기존 앱을 지우면 앱 내부 설정과 자료가 사라질 수 있습니다. 새 문서의 기본 저장 형식은 한글 문서(.hwpx)입니다. 쓰기 가능한 HWPX는 같은 파일에 저장하고, Android 10 이상은 첫 덮어쓰기 때 다운로드/문결 원본 백업에 원본을 보관합니다. 예전 .mgy 문서는 열어서 HWPX 사본으로 저장할 수 있습니다. 암호를 설정한 문서는 암호화된 .mgy로 저장합니다.
 
-Android에서 AI 옆 더보기(…)를 눌러 도구를 여세요. 본문, 검색어, 숫자 입력칸을 직접 누르면 키보드가 열립니다.
+Android에서 AI 옆 더보기(…)를 열면 도구를 이름으로 검색할 수 있습니다. AI 첫 화면에서 교정과 논리 검토를 바로 열 수 있습니다. 본문, 검색어, 숫자 입력칸을 직접 누르면 키보드가 열립니다.
+
+## 표·차트 크기와 본문 배치
+
+표나 문결 차트를 선택한 뒤 모서리를 안팎으로 끌면 크기가 바뀝니다. 개체 도구에서 **글자처럼 취급**을 켜면 그림·표·차트를 글 사이에 놓을 수 있습니다. 문결 차트를 HWPX로 저장하면 한글에서는 그림으로 표시되고, 문결로 다시 열면 차트의 수치를 편집할 수 있습니다. 한컴에서 만든 전용 차트가 포함된 HWPX는 본문과 표 안의 글을 읽기 전용 미리보기로 엽니다.
 
 ## 각주 표시
 
@@ -32,7 +36,7 @@ PC에서는 기존 HWPX를 닫을 때 **저장**을 누르면 기존 위치에 �
 
 ## AI 교정과 피어리뷰
 
-**AI 교정**은 일반 문서에서 어색한 구절과 그 이유, 수정안을 짝지어 보여 줍니다. 두 AI 기능 모두 글쓴이의 어휘와 말투, 수치와 인용을 보존하는 한국어 글쓰기 기준을 사용합니다. 결과를 누르면 원문으로 이동하며 직접 선택한 제안만 적용합니다. 맞춤법·띄어쓰기는 별도 검사입니다.
+**AI 교정**은 컴퓨터에서는 본문 오른쪽에, 세로 휴대폰에서는 본문 아래에 열립니다. 일반 문서에서 어색한 구절과 그 이유, 수정안을 짝지어 보여 줍니다. 두 AI 기능 모두 글쓴이의 어휘와 말투, 수치와 인용을 보존하는 한국어 글쓰기 기준을 사용합니다. 결과를 누르면 원문으로 이동하며 직접 선택한 제안만 적용합니다. 맞춤법·띄어쓰기는 별도 검사입니다.
 
 **AI 논리 검토**는 다섯 심사자 역할(독창성, 엄밀성, 명확성, 영향력, 한계)에 나눠 평가합니다. 사용할 AI와 검토 범위를 고르고 시작하세요. 어느 심사자가 원고의 몇 구간을 처리했는지 확인할 수 있습니다. 검토 중에는 중단할 수 있고, 끝난 뒤에는 다시 분석할 수 있습니다. 심사 의견과 종합 리뷰에서 본문 근거로 이동할 수 있습니다. 한 모델을 선택하면 같은 모델이 다섯 역할을 따로 맡습니다. 원고와 사용자가 제공한 자료를 기준으로 검토하며 외부 문헌을 자동 검증하지는 않습니다. Android에서는 AI 연결에 클라우드 공급자의 API 키를 등록한 뒤 글 교정과 피어리뷰를 사용할 수 있습니다.
 
