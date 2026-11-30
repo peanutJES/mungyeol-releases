@@ -6,9 +6,9 @@
 
 | 운영체제 | 설치 파일 |
 | --- | --- |
-| Windows x64 | [문결 2.6.10 설치판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.10/Mungyeol-Setup-2.6.10.exe) |
-| macOS · Apple Silicon / Intel 공용 | [문결 2.6.10 DMG](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.10/Mungyeol-2.6.10-mac.dmg) |
-| Android | [문결 2.6.10 APK 시험판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.10/Mungyeol-2.6.10-android.apk) |
+| Windows x64 | [문결 2.6.11 설치판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.11/Mungyeol-Setup-2.6.11.exe) |
+| macOS · Apple Silicon / Intel 공용 | [문결 2.6.11 DMG](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.11/Mungyeol-2.6.11-mac.dmg) |
+| Android | [문결 2.6.11 APK 시험판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.11/Mungyeol-2.6.11-android.apk) |
 
 [최신 릴리스와 변경 내역](https://github.com/peanutJES/mungyeol-releases/releases/latest)
 
@@ -25,6 +25,14 @@ Android에서는 최신 판을 앱 안에서 확인하고 APK를 내려받아 �
 Android에서는 폴더블 화면을 접거나 펼쳐도 같은 문서를 이어서 편집합니다. KoPub·KoPubWorld 바탕체와 돋움체, Pretendard가 APK에 들어 있어 오프라인에서도 사용할 수 있습니다. 글꼴 관리에서 사용 조건을 볼 수 있습니다.
 
 Android에서 AI 옆 더보기(…)를 열면 도구를 이름으로 검색할 수 있습니다. AI 첫 화면에서 교정과 논리 검토를 바로 열 수 있습니다. 본문, 검색어, 숫자 입력칸을 직접 누르면 키보드가 열립니다.
+
+## Android 폴드·태블릿 화면
+
+폴드를 펼치거나 태블릿에서 창을 넓히면 상단 탭·리본과 서식줄을 표시합니다. 기기 화면의 짧은 변과 창 너비가 모두 600 CSS 픽셀 이상일 때 전환됩니다. 일반 휴대폰이나 좁은 분할 창에서는 더보기(…)로 도구를 엽니다. 문서를 편집하던 중에도 접거나 펼쳐서 같은 위치에서 이어 쓸 수 있습니다.
+
+## 눈금자 초기화
+
+**보기 → 눈금자 초기화**를 누르세요. 눈금자가 보일 때는 왼쪽 위의 원형 화살표로도 초기화할 수 있습니다. 문서의 쪽 여백과 커서가 놓인 문단의 좌우 여백·첫 줄 들여쓰기가 기본값으로 돌아갑니다. 실행 취소를 한 번 누르면 초기화 직전 값이 복원됩니다.
 
 ## 배율과 두 쪽 보기
 
