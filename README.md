@@ -6,13 +6,15 @@
 
 | 운영체제 | 설치 파일 |
 | --- | --- |
-| Windows x64 | [문결 2.6.8 설치판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.8/Mungyeol-Setup-2.6.8.exe) |
-| macOS · Apple Silicon / Intel 공용 | [문결 2.6.8 DMG](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.8/Mungyeol-2.6.8-mac.dmg) |
-| Android | [문결 2.6.8 APK 시험판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.8/Mungyeol-2.6.8-android.apk) |
+| Windows x64 | [문결 2.6.9 설치판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.9/Mungyeol-Setup-2.6.9.exe) |
+| macOS · Apple Silicon / Intel 공용 | [문결 2.6.9 DMG](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.9/Mungyeol-2.6.9-mac.dmg) |
+| Android | [문결 2.6.9 APK 시험판](https://github.com/peanutJES/mungyeol-releases/releases/download/v2.6.9/Mungyeol-2.6.9-android.apk) |
 
 [최신 릴리스와 변경 내역](https://github.com/peanutJES/mungyeol-releases/releases/latest)
 
 ## 설치와 업데이트
+
+현재 Windows 설치 파일에는 게시자 코드 서명이 없어 SmartScreen이 처음 실행할 때 경고를 표시할 수 있습니다. 릴리스 페이지에서 설치 파일의 SHA-256을 확인할 수 있습니다.
 
 Windows 설치판을 실행하면 기존 설치 위치에 업데이트할 수 있습니다. 문결 2.6.0부터 새 버전을 내려받은 뒤 다시 켜서 적용할 수 있습니다. 파일 메뉴의 업데이트 확인도 사용할 수 있습니다. HWP·HWPX·TXT·MD 파일의 연결 프로그램에서 문결을 선택할 수 있습니다.
 
@@ -20,11 +22,13 @@ macOS DMG 하나에 Apple Silicon과 Intel 버전이 함께 들어 있습니다.
 
 Android에서는 최신 판을 앱 안에서 확인하고 APK를 내려받아 시스템 설치 화면으로 넘깁니다. 2.6.4부터 같은 전용 키로 서명합니다. 이전 시험판과 서명이 달라 덮어 설치가 거부되면, **먼저 문서(.mgy)를 기기 바깥이나 파일 앱에 내보내 보관**하세요. 기존 앱을 지우면 앱 내부 설정과 자료가 사라질 수 있습니다. 새 문서의 기본 저장 형식은 한글 문서(.hwpx)입니다. 쓰기 가능한 HWPX는 같은 파일에 저장하고, Android 10 이상은 첫 덮어쓰기 때 다운로드/문결 원본 백업에 원본을 보관합니다. 예전 .mgy 문서는 열어서 HWPX 사본으로 저장할 수 있습니다. 암호를 설정한 문서는 암호화된 .mgy로 저장합니다.
 
+Android에서는 폴더블 화면을 접거나 펼쳐도 같은 문서를 이어서 편집합니다. KoPub·KoPubWorld 바탕체와 돋움체, Pretendard가 APK에 들어 있어 오프라인에서도 사용할 수 있습니다. 글꼴 관리에서 사용 조건을 볼 수 있습니다.
+
 Android에서 AI 옆 더보기(…)를 열면 도구를 이름으로 검색할 수 있습니다. AI 첫 화면에서 교정과 논리 검토를 바로 열 수 있습니다. 본문, 검색어, 숫자 입력칸을 직접 누르면 키보드가 열립니다.
 
 ## 표·차트 크기와 본문 배치
 
-표나 문결 차트를 선택한 뒤 모서리를 안팎으로 끌면 크기가 바뀝니다. 개체 도구에서 **글자처럼 취급**을 켜면 그림·표·차트를 글 사이에 놓을 수 있습니다. 문결 차트를 HWPX로 저장하면 한글에서는 그림으로 표시되고, 문결로 다시 열면 차트의 수치를 편집할 수 있습니다. 한컴에서 만든 전용 차트가 포함된 HWPX는 본문과 표 안의 글을 읽기 전용 미리보기로 엽니다.
+표나 문결 차트를 선택한 뒤 모서리를 안팎으로 끌면 크기가 바뀝니다. 개체 도구에서 **글자처럼 취급**을 켜면 그림·표·차트를 글 사이에 놓을 수 있습니다. 한글에서 만든 HWPX 차트의 데이터를 문결에서 열어 바꾸고, 문결에서 만든 차트도 한글의 차트 데이터 편집에서 이어서 수정할 수 있습니다. 차트 데이터나 연결 파일이 손상되어 온전히 옮길 수 없는 문서는 본문 편집 후 별도 사본으로 저장합니다. 표 탭의 **셀 테두리**에서는 선택한 범위의 안쪽 가로선·세로선, 바깥쪽과 개별 방향을 골라 색·종류·굵기를 변경합니다.
 
 ## 각주 표시
 
