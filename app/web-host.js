@@ -7,7 +7,7 @@
   if (window.mungyeol) return;
   document.documentElement.classList.add("mg-web");
 
-  const VERSION = "2.6.24";
+  const VERSION = "2.6.25";
   const MAX_BYTES = 16 * 1024 * 1024;
   const UNPACK_LIMIT = 24 * 1024 * 1024;
   const OPENABLE = ["hwpx", "hwp", "docx", "txt", "md", "mgy", "fwp", "html", "htm"];
@@ -757,7 +757,8 @@
       return nativeFetch(input, init);
     };
   }
-  const ai = window.createMungyeolCloudAI && cloud ? window.createMungyeolCloudAI(call)
+  // 휴대폰 안 AI(Gemini Nano)는 Android에만 있어 웹에서는 목록에서 뺀다.
+  const ai = window.createMungyeolCloudAI && cloud ? window.createMungyeolCloudAI(call, { device: false })
     : { supported: false, status: async () => ({ ready: false, providers: [] }), ask: () => Promise.resolve({ ok: false }), cancel: noop, team: () => Promise.resolve({ ok: false }) };
 
   // ---------------------------------------------------------------- 창

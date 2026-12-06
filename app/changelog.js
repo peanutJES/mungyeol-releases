@@ -1,6 +1,13 @@
 // ‘새로 바뀐 점’ 창과 GitHub 릴리스 설명이 함께 쓰는 변경 내역. 새것이 위로. 문장은 쓰는 사람이 할 수 있게 된 일로 적는다.
 window.MG_CHANGES = [
   {
+    "version": "2.6.25",
+    "date": "2026-12-06",
+    "items": [
+      { "icon": "sparkles", "title": "Android에서 Gemini Nano를 키 없이 써요", "text": "AI 연결의 AI 서비스에서 ‘Gemini Nano’를 고르면 휴대폰 안의 AI가 글을 다듬고 교정하고 질문에 답해요. 처음 한 번 모델을 받으면 API 키가 필요 없고, 원문을 휴대폰 밖으로 보내지 않아요. Pixel 9 이후, Galaxy S25 이후처럼 AICore를 지원하는 휴대폰에서 쓸 수 있고, 한 번에 3,000자까지 다뤄요." }
+    ]
+  },
+  {
     "version": "2.6.24",
     "date": "2026-12-06",
     "items": [

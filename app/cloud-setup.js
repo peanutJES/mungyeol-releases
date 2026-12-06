@@ -63,8 +63,62 @@ window.MGAndroidCloudSetup = async function (focus) {
   let id=st.providers.some(p=>p.id===focus)?focus:st.provider||"anthropic";
   let serial=0, available=null, busy=false;
   const invalidate=()=>{serial++;available=null;busy=false;};
+  // Gemini Nano: no key; the phone downloads the model once and then answers offline (2026-12-06).
+  function drawDevice(){
+    const provider=st.providers.find(p=>p.id==="gemini-nano");if(!provider)return;
+    const choices=st.providers.map(p=>`<option value="${p.id}"${p.id===id?" selected":""}>${esc(p.label)}${p.ready?" · 연결됨":""}</option>`).join("");
+    const describe=d=>{
+      const pct=d.total>0?Math.min(100,Math.round(d.downloaded/d.total*100)):null;
+      switch(d.state){
+        case "available": return `준비됐어요${d.baseModel?` (${esc(d.baseModel)})`:""}. 글을 이 휴대폰 안에서만 처리해요.`;
+        case "downloadable": return "처음 한 번 모델을 받아야 해요. 용량이 커서 Wi-Fi에서 받는 편이 좋아요.";
+        case "downloading": return `모델을 받는 중이에요${pct!=null?` · ${pct}%`:""}. 다 받으면 바로 쓸 수 있어요.`;
+        case "unknown": return "휴대폰의 AI 상태를 확인하는 중이에요.";
+        default: return esc(d.error?.message||"이 휴대폰에서는 Gemini Nano를 쓸 수 없어요. AICore를 지원하는 휴대폰이 필요해요.");
+      }
+    };
+    const percent=d=>d.total>0?Math.min(100,Math.round(d.downloaded/d.total*100)):0;
+    const d=provider.device||{state:"unknown"};
+    mg.openSheet({cls:"mobile-cloud-setup",html:`<div class="sheet-body"><h2>AI 연결</h2><p>문장 교정, 번역과 피어 리뷰에 쓸 AI를 선택하세요.</p>
+      <button class="link-button" type="button" data-cloud-jobs>기능별 AI 선택</button>
+      <label class="field"><span>AI 서비스</span><select class="select" name="service">${choices}</select></label>
+      <p class="device-ai-state" role="status" data-device-state>${describe(d)}</p>
+      <progress class="device-ai-progress" max="100" value="${percent(d)}" data-device-progress${d.state==="downloading"?"":" hidden"}></progress>
+      <div class="actions"${d.state==="downloadable"?"":" hidden"}><button class="btn" type="button" data-device-download>모델 받기</button></div>
+      <p class="hint">Gemini Nano는 휴대폰에 들어 있는 작은 AI예요. 한 번에 3,000자까지 다뤄요. 긴 글을 고치거나 여러 AI가 함께 검토할 때는 클라우드 AI가 더 잘 맞아요.</p></div>
+      <div class="sheet-foot"><button class="btn" type="button" data-sheet-cancel>닫기</button><button class="btn primary" type="submit" ${d.state==="available"?"":"disabled"}>이 AI 사용</button></div>`,
+      onCancel:invalidate,onOpen:form=>{
+        const turn=serial;
+        form.querySelector("[data-cloud-jobs]").onclick=chooseJobs;
+        form.elements.service.onchange=()=>{id=form.elements.service.value;invalidate();draw();};
+        const dialog=form.closest("dialog");
+        let wasReady=d.state==="available";
+        const show=async next=>{
+          if(turn!==serial||!dialog?.open)return;
+          form.querySelector("[data-device-state]").innerHTML=describe(next);
+          const bar=form.querySelector("[data-device-progress]");bar.hidden=next.state!=="downloading";bar.value=percent(next);
+          form.querySelector("[data-device-download]")?.closest(".actions")?.toggleAttribute("hidden",next.state!=="downloadable");
+          form.querySelector('button[type="submit"]').disabled=next.state!=="available";
+          if(next.state==="available"&&!wasReady){wasReady=true;try{st=await host.ai.status();await mg.loadAIStatus();}catch{}}
+        };
+        const listen=event=>{if(event.detail)show(event.detail);};
+        window.addEventListener("mg:device-ai",listen);
+        dialog?.addEventListener("close",()=>window.removeEventListener("mg:device-ai",listen),{once:true});
+        form.querySelector("[data-device-download]")?.addEventListener("click",async e=>{
+          if(busy)return;busy=true;e.currentTarget.disabled=true;e.currentTarget.textContent="받기 시작하는 중…";
+          try{await show(await host.ai.device.download());}
+          catch(error){if(turn===serial){mg.sheetError(error.message);const b=form.querySelector("[data-device-download]");if(b){b.disabled=false;b.textContent="다시 받기";}}}
+          finally{if(turn===serial)busy=false;}
+        });
+        if(d.state==="unknown"||d.state==="downloading")host.ai.device.status(true).then(show).catch(()=>{});
+      },onSubmit:async()=>{
+        await host.ai.use("gemini-nano","gemini-nano");await mg.loadAIStatus();invalidate();mg.toast("Gemini Nano를 연결했어요.");
+      }
+    });
+  }
   function draw(){
     if(id==="chatgpt-plan")return window.MGChatGPTPlan.open();
+    if(id==="gemini-nano")return drawDevice();
     const provider=st.providers.find(p=>p.id===id);if(!provider)return;
     const choices=st.providers.map(p=>`<option value="${p.id}"${p.id===id?" selected":""}>${esc(p.label)}${p.ready?" · 연결됨":""}</option>`).join("");
     const menu=available?.models|| (provider.model?[provider.model]:[]);
