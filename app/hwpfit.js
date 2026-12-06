@@ -1,0 +1,215 @@
+// 한글 문서의 장평(글자 폭)을 화면에 맞춘다.
+// docs.js는 장평이 바뀐 낱말을 <span class="hwp-cond" style="font-stretch:70%">로 남긴다.
+// 대부분의 글꼴에는 좁은·넓은 모양이 따로 없어 font-stretch만으로는 바뀌지 않으므로,
+// 글자 모양을 가로로 줄이거나(scaleX) 늘리고, 줄어든 만큼 오른쪽 여백을 당겨 자리도 한글과 같게 한다.
+// --hr·--hm은 화면용 값이라 저장된 뒤 다시 열면 지워지고 여기서 다시 잰다.
+(() => {
+  "use strict";
+  const MG = window.MG;
+  if (!MG) return;
+  const { editor } = MG;
+  const spaceWidths = new Map();
+  let fontCount = document.fonts?.size || 0;
+  const measurement = document.createElement("canvas").getContext("2d");
+  const fontDeclarations = css => (String(css || "").match(/(?:^|;)\s*(?:font(?:-(?:family|size|weight|style|stretch|kerning))?|--hwp-font-space)\s*:[^;]*/g) || []).join(";").replace(/\s*;\s*/g, ";").trim();
+  const inkBoundary = '[style*="font" i],font[face],b,strong,h1,h2,h3,h4,h5,h6,[data-hwp-ink]';
+  const namedBatang = /^KoPubWorld\s*(?:바탕체|Batang)[\s-]*(Light|Medium)$/i;
+
+  function fitNamedBold(root) {
+    // Hancom draws an outline on this named face. Switching to the Bold font
+    // would change the glyphs. Preserve the document's semantic bold state.
+    const available = new Map();
+    let loadedFamilies;
+    const visit = el => {
+      const css = el.style;
+      const declaredFamily = css.fontFamily || el.getAttribute("face");
+      const family = (declaredFamily && !/^(?:inherit|var\()/i.test(declaredFamily) ? declaredFamily : getComputedStyle(el).fontFamily).split(",")[0].trim().replace(/^["']|["']$/g, "");
+      const weight = namedBatang.test(family) && (/^(?:\d+|bold|normal)$/.test(css.fontWeight) ? css.fontWeight : getComputedStyle(el).fontWeight);
+      let outline = false;
+      if (weight === "bold" || Number(weight) >= 600) {
+        if (!available.has(family)) {
+          // A failed local() face can coexist with a usable imported face under the same name.
+          loadedFamilies ??= new Set([...document.fonts].filter(face => face.status === "loaded")
+            .map(face => face.family.trim().replace(/^["']|["']$/g, "").toLowerCase()));
+          available.set(family, window.MGFonts?.available(family) === true &&
+            (loadedFamilies.has(family.toLowerCase()) || document.fonts.check(`400 12px "${family}"`, "가")));
+        }
+        outline = available.get(family);
+      }
+      const inherited = el.parentElement?.closest("[data-hwp-ink]")?.dataset.hwpInk === "outline";
+      const state = outline === inherited ? null : outline ? "outline" : "normal";
+      if (state === null) el.removeAttribute("data-hwp-ink");
+      else if (el.dataset.hwpInk !== state) el.dataset.hwpInk = state;
+    };
+    visit(root);
+    for (const el of root.querySelectorAll(inkBoundary)) visit(el);
+  }
+
+  function fitSpace(el) {
+    const flag = el.style.getPropertyValue("--hwp-font-space").trim();
+    if (!/^[01]$/.test(flag)) return;
+    const style = getComputedStyle(el);
+    const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const key = `${font}|${style.fontKerning}`;
+    if (!spaceWidths.has(key)) {
+      measurement.font = font;
+      measurement.fontKerning = style.fontKerning;
+      spaceWidths.set(key, measurement.measureText(" ").width / parseFloat(style.fontSize));
+    }
+    const natural = spaceWidths.get(key);
+    // Stretched words are scaled by fitOne. Their separate whitespace spans need the same width ratio.
+    const ratio = el.classList.contains("hwp-cond") ? 1 : (parseFloat(el.style.fontStretch) || 100) / 100;
+    const desired = flag === "0" ? 0.5 * ratio : natural * ratio;
+    const value = Math.abs(desired - natural) < 0.00001 ? "normal" : `${Number((desired - natural).toFixed(6))}em`;
+    if (el.style.getPropertyValue("--hwp-space") !== value) el.style.setProperty("--hwp-space", value);
+  }
+
+  function fitOne(el) {
+    const r = parseFloat(el.style.fontStretch) / 100;
+    if (!(r >= 0.5 && r <= 2) || Math.abs(r - 1) < 0.005) { el.style.removeProperty("--hr"); el.style.removeProperty("--hm"); return; }
+    // 겉 너비는 변형(scaleX)의 영향을 받지 않으므로 늘 원래 글자 폭이다
+    const w = el.offsetWidth;
+    if (!w) return;
+    el.style.setProperty("--hr", String(Number(r.toFixed(4))));
+    el.style.setProperty("--hm", `${Number(((r - 1) * w).toFixed(2))}px`);
+  }
+
+  function fitDecoration(el) {
+    const lines = new Set();
+    let color = "";
+    // Decorations stop at atomic inline boxes. Recover the source decoration
+    // through neutral font spans so kept Latin words follow the same command.
+    for (let node = el; node && node !== editor.parentElement; node = node.parentElement) {
+      const direct = node.style?.textDecorationLine || node.style?.textDecoration || "";
+      const had = lines.size;
+      if (/\bunderline\b/.test(direct) || !direct && /^(U|INS)$/.test(node.tagName)) lines.add("underline");
+      if (/\bline-through\b/.test(direct) || !direct && /^(S|STRIKE|DEL)$/.test(node.tagName)) lines.add("line-through");
+      // 밑줄 색: 줄을 처음 준 곳의 색을 따른다
+      if (!color && lines.size > had && node !== el && node.style?.textDecorationColor) color = node.style.textDecorationColor;
+      if (node === el && direct === "none") break;
+      if (/^(P|DIV|LI|H[1-6]|TD|TH|BLOCKQUOTE)$/.test(node.tagName)) break;
+    }
+    const value = [...lines].join(" ") || "none";
+    if (el.style.getPropertyValue("--hwp-decoration") !== value) el.style.setProperty("--hwp-decoration", value);
+    if (color && value !== "none") { if (el.style.getPropertyValue("--hwp-decoration-color") !== color) el.style.setProperty("--hwp-decoration-color", color); }
+    else if (el.style.getPropertyValue("--hwp-decoration-color")) el.style.removeProperty("--hwp-decoration-color");
+  }
+  function fit(root = editor) {
+    fitNamedBold(root);
+    const count = document.fonts?.size || 0;
+    if (count !== fontCount) { fontCount = count; spaceWidths.clear(); }
+    if (root.style?.getPropertyValue("--hwp-font-space")) fitSpace(root);
+    for (const el of root.querySelectorAll?.('[style*="--hwp-font-space"]') || []) fitSpace(el);
+    const list = root.querySelectorAll ? root.querySelectorAll("span.hwp-cond") : [];
+    for (const el of list) fitOne(el);
+    for (const el of root.querySelectorAll?.(".hwp-word,.hwp-cond") || []) fitDecoration(el);
+  }
+  function clearDecorations(root = editor) {
+    for (const el of root.querySelectorAll('[style*="--hwp-decoration"]')) {
+      el.style.removeProperty("--hwp-decoration");
+      el.style.removeProperty("--hwp-decoration-color");
+      if (!el.style.cssText) el.removeAttribute("style");
+    }
+  }
+
+  function ownLines(node) {
+    const direct = node.style?.textDecorationLine || node.style?.textDecoration || "";
+    if (direct) return direct.split(/\s+/).filter(line => /^(underline|line-through)$/.test(line));
+    return /^(U|INS)$/.test(node.tagName) ? ["underline"] : /^(S|STRIKE|DEL)$/.test(node.tagName) ? ["line-through"] : [];
+  }
+
+  function removeDecoration(range, line) {
+    if (!range || range.collapsed) return false;
+    const blocked = '.inline-note,.mg-temp,[contenteditable="false"],.trk-del';
+    const blocks = "P,DIV,LI,H1,H2,H3,H4,H5,H6,TD,TH,BLOCKQUOTE";
+    const texts = root => {
+      const out = [], walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement.closest(blocked)) out.push(node);
+      return out;
+    };
+    clearDecorations();
+    const parts = texts(editor).filter(node => range.intersectsNode(node)).map(node => ({ node, from: range.startContainer === node ? range.startOffset : 0, to: range.endContainer === node ? range.endOffset : node.length })).filter(part => part.to > part.from);
+    if (!parts.length) return false;
+    const sources = new Set();
+    for (const { node } of parts) for (let parent = node.parentElement; parent && parent !== editor; parent = parent.parentElement) {
+      if (ownLines(parent).includes(line)) sources.add(parent);
+      if (parent.matches(blocks)) break;
+    }
+    const affected = new Map();
+    for (const source of sources) for (const node of texts(source)) {
+      let decorated = false;
+      for (let parent = node.parentElement; parent && parent !== editor; parent = parent.parentElement) {
+        if (ownLines(parent).includes(line)) decorated = true;
+        if (parent.matches(".hwp-word,.hwp-cond") && (parent.style.textDecorationLine || parent.style.textDecoration) === "none") break;
+        if (parent.matches(blocks)) break;
+      }
+      affected.set(node, decorated);
+    }
+    // Move source decorations onto text runs before removing a portion. This
+    // preserves original font/anchor nodes and the kept-word layout boundary.
+    for (const source of sources) source.style.textDecorationLine = ownLines(source).filter(value => value !== line).join(" ") || "none";
+    for (const [node, decorated] of affected) if (decorated) {
+      const span = document.createElement("span"); span.style.textDecorationLine = line;
+      node.replaceWith(span); span.append(node);
+    }
+    const selected = [];
+    for (const { node, from, to } of parts) {
+      if (to < node.length) node.splitText(to);
+      const text = from ? node.splitText(from) : node;
+      selected.push(text);
+      let highest = null;
+      for (let parent = text.parentElement; parent && parent !== editor && !parent.matches(blocks); parent = parent.parentElement) if (ownLines(parent).includes(line)) highest = parent;
+      if (!highest) continue;
+      let current = text;
+      while (current.parentElement && current !== highest) {
+        const parent = current.parentElement, before = parent.cloneNode(false), after = parent.cloneNode(false);
+        while (parent.firstChild !== current) before.append(parent.firstChild);
+        while (current.nextSibling) after.append(current.nextSibling);
+        if (before.childNodes.length) { parent.before(before); parent.removeAttribute("id"); }
+        if (after.childNodes.length) { after.removeAttribute("id"); parent.after(after); }
+        if (ownLines(parent).includes(line)) parent.style.textDecorationLine = ownLines(parent).filter(value => value !== line).join(" ") || "none";
+        current = parent;
+      }
+    }
+    if (selected.length) {
+      const selection = document.createRange(); selection.setStart(selected[0], 0); selection.setEnd(selected.at(-1), selected.at(-1).length);
+      MG.selectRange(selection);
+    }
+    fit();
+    return true;
+  }
+
+  // 문서를 열거나 쪽 설정이 바뀌면, 글꼴이 다 불러와진 뒤 한 번 더
+  let t = 0;
+  const later = () => { clearTimeout(t); t = setTimeout(() => fit(), 30); };
+  document.addEventListener("mg:page", later);
+  document.addEventListener("mg:ready", later);
+  document.fonts?.ready?.then(later);
+  document.fonts?.addEventListener("loadingdone", () => { spaceWidths.clear(); later(); });
+  // 장평 낱말을 고치면 그 낱말만 다시 잰다
+  let typed = 0;
+  editor.addEventListener("input", () => {
+    clearTimeout(typed);
+    typed = setTimeout(() => {
+      const s = window.getSelection();
+      const n = s?.rangeCount ? s.getRangeAt(0).startContainer : null;
+      const el = (n?.nodeType === 1 ? n : n?.parentElement)?.closest?.("span.hwp-cond");
+      if (el) fitOne(el);
+      else if (editor.querySelector("span.hwp-cond:not([style*='--hr'])")) fit();
+    }, 120);
+  });
+  // 되돌리기·붙여넣기로 새로 들어온 장평 낱말
+  new MutationObserver((records) => {
+    for (const rec of records) {
+      if (rec.type === "attributes") {
+        const oldStyle = document.createElement("span").style;
+        oldStyle.cssText = rec.oldValue || "";
+        if (fontDeclarations(rec.oldValue) !== fontDeclarations(rec.target.getAttribute("style")) || oldStyle.textDecoration !== rec.target.style.textDecoration || oldStyle.textDecorationLine !== rec.target.style.textDecorationLine) { later(); return; }
+      }
+      const candidates = inkBoundary + ',span.hwp-cond,.hwp-word';
+      for (const n of rec.addedNodes) if (n.nodeType === 1 && (n.matches(candidates) || n.querySelector(candidates))) { later(); return; }
+    }
+  }).observe(editor, { childList: true, subtree: true, attributes: true, attributeFilter: ["style"], attributeOldValue: true });
+
+  window.MGHwpFit = { fit, clearDecorations, removeDecoration };
+})();

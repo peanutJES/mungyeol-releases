@@ -1,0 +1,62 @@
+{
+  "id": "./",
+  "name": "문결",
+  "short_name": "문결",
+  "lang": "ko",
+  "dir": "ltr",
+  "description": "한글 문서(HWPX·HWP)와 Word 문서를 브라우저에서 열고 고치는 문서 편집기",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": [
+    "window-controls-overlay",
+    "standalone"
+  ],
+  "background_color": "#F5F5F7",
+  "theme_color": "#F5F5F7",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "application/hwp+zip": [
+          ".hwpx"
+        ],
+        "application/x-hwp": [
+          ".hwp"
+        ],
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [
+          ".docx"
+        ],
+        "text/plain": [
+          ".txt",
+          ".md"
+        ],
+        "application/x-mungyeol": [
+          ".mgy"
+        ]
+      },
+      "launch_type": "single-client"
+    }
+  ],
+  "launch_handler": {
+    "client_mode": "navigate-new"
+  }
+}

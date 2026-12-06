@@ -1,0 +1,45 @@
+/* 표 계산식 */
+@media screen {
+  /* 계산식 칸: 오른쪽 위 모서리에 작은 파란 삼각형(스프레드시트처럼) */
+  .editor td[data-formula], .editor th[data-formula] {
+    background-image: linear-gradient(225deg, color-mix(in srgb, var(--accent) 75%, transparent) 0 5px, transparent 5px);
+    background-repeat: no-repeat;
+    font-variant-numeric: tabular-nums;
+  }
+  .editor td.fx-err, .editor th.fx-err { color: #d70015; background-image: linear-gradient(225deg, #ff3b30 0 5px, transparent 5px); }
+}
+
+.fx-bar {
+  position: fixed; z-index: 32; display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 4px 0 10px; border-radius: 18px; min-width: 260px; max-width: 520px;
+  background: color-mix(in srgb, var(--surface) 90%, transparent); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
+  box-shadow: 0 0 0 0.5px var(--line-strong), 0 8px 26px rgba(0, 0, 0, 0.16); animation: fx-in 0.3s var(--spring);
+}
+@keyframes fx-in { from { opacity: 0; transform: translateY(4px) scale(0.97); } }
+.fx-name { font: 650 11.5px/1 var(--ui); color: var(--text-3); min-width: 22px; }
+.fx-sign { font: italic 700 13px/1 Georgia, "Times New Roman", serif; color: var(--accent); }
+.fx-input { flex: 1; min-width: 0; height: 26px; border: 0; border-radius: 8px; padding: 0 8px; background: var(--fill-2); color: var(--text); outline: none; font: 12.5px/1 "Cascadia Mono", Consolas, monospace; box-shadow: inset 0 0 0 0.5px var(--line); }
+.fx-input:focus { background: var(--surface); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent), inset 0 0 0 0.5px var(--accent); }
+.fx-btn { width: 28px; height: 28px; border: 0; border-radius: 14px; background: transparent; display: grid; place-items: center; color: var(--text-2); }
+.fx-btn:hover { background: var(--hover); color: var(--text); }
+.fx-btn .ic { width: 16px; height: 16px; }
+@media print { .fx-bar { display: none !important; } }
+
+/* 계산식 대화 상자 */
+.fx-src { font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; }
+.fx-preview { margin: -6px 0 12px; min-height: 18px; font: 650 13px/1.4 var(--ui); color: var(--accent-text); font-variant-numeric: tabular-nums; }
+.fx-preview.bad { color: #d70015; font-weight: 600; }
+.fx-row { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.fx-row .field { flex: 1; min-width: 170px; margin-bottom: 12px; }
+.fx-row > .btn { margin-bottom: 12px; }
+.fx-row .seg-mini { height: 34px; }
+.fx-pick-wrap { max-height: 200px; overflow: auto; margin: 0 0 14px; border-radius: 10px; box-shadow: inset 0 0 0 0.5px var(--line); background: var(--fill-2); padding: 6px; }
+.fx-pick { border-collapse: separate; border-spacing: 3px; font-size: 11.5px; }
+.fx-pick th { font: 650 10.5px/1 var(--ui); color: var(--text-3); padding: 2px 4px; text-align: center; }
+.fx-pick td { padding: 0; }
+.fx-cell { min-width: 58px; max-width: 110px; height: 26px; padding: 0 7px; border: 0; border-radius: 6px; background: var(--surface); color: var(--text-2); box-shadow: 0 0 0 0.5px var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; text-align: left; transition: transform 0.25s var(--spring), background-color 0.12s ease; }
+.fx-cell.num { color: var(--text); font-variant-numeric: tabular-nums; text-align: right; }
+.fx-cell:hover { background: var(--accent-soft); color: var(--accent-text); transform: scale(1.05); }
+.fx-cell.me { background: var(--accent); color: #fff; box-shadow: none; }
+.fx-skip { opacity: 0; }
+.fx-sep { display: flex; align-items: center; gap: 8px; margin-bottom: 20px; font-size: 12.5px; color: var(--text-2); }
+.fx-sep input { width: 16px; height: 16px; accent-color: var(--accent); }

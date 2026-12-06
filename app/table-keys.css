@@ -1,0 +1,7 @@
+/* 표·본문 Tab과 F5 셀 블록(table-keys.js) */
+/* 탭 간격: 한글 기본 탭(40pt)에 맞춘다. 탭은 크로미엄 탭 칸(<span style="white-space:pre">\t</span>)으로 들어간다 */
+.editor, .page-area-editor, .ps-head, .ps-foot, .page-header, .page-footer { tab-size: 40pt; }
+/* 셀 블록 넓히기(F5 두 번·세 번): 방향키로 넓히는 중임을 점선 테두리로 알린다 */
+body.mg-cell-extend .editor table.mg-cells { outline: 1.5px dashed var(--accent); outline-offset: 2px; }
+.tk-anchor { position: fixed; width: 1px; height: 1px; pointer-events: none; }
+@media print { body.mg-cell-extend .editor table.mg-cells { outline: none !important; } }

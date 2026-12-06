@@ -1,0 +1,2 @@
+/* 문결 웹판에만 쓰는 모양. 데스크톱 화면(app.css)을 그대로 쓰고 브라우저에서 어긋나는 곳만 고친다. */
+html.mg-web, html.mg-web body { overscroll-behavior: none; }

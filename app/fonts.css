@@ -1,0 +1,6 @@
+.font-imported-list,.font-missing-list{max-height:300px;overflow:auto;margin:16px 0;padding:0}
+.font-imported-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:13px 4px;border-bottom:1px solid var(--line,#d9d9de)}
+.font-imported-row span{font-size:18px;overflow-wrap:anywhere}
+.font-imported-row small,.font-system-count,.font-empty{color:var(--muted,#777)}
+.font-missing-list{padding-left:24px;line-height:1.8}
+.font-sheet .sheet-foot{flex-wrap:wrap}

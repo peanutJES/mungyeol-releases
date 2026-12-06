@@ -1,0 +1,109 @@
+/* 수식(equation.js): 문서 안 수식, 리본 ‘수식’ 틀 고르기, 수식 편집기 */
+.mg-eq { display: inline; white-space: nowrap; cursor: pointer; border-radius: 3px; padding: 0 1px; }
+.mg-eq math, .eq-pv math, .eq-preview math { font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", "Times New Roman", math; }
+.mg-eq math { font-size: 1.06em; }
+.editor .mg-eq:hover { background: color-mix(in srgb, var(--accent) 9%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); }
+.editor .mg-eq::selection, .editor .mg-eq *::selection { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+@media print { .mg-eq:hover { background: none !important; box-shadow: none !important; } }
+
+/* 리본 ‘수식’ 아래 화살표: 왼쪽 갈래, 오른쪽 틀 */
+.eq-menu {
+  position: fixed; z-index: 60; display: flex; width: min(680px, calc(100vw - 16px)); max-height: min(470px, calc(100dvh - 16px));
+  border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: var(--shadow-pop, 0 12px 40px rgba(0, 0, 0, 0.18)), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  overflow: hidden; animation: eqm-in 0.22s var(--spring, ease);
+}
+@keyframes eqm-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+.eqm-side { flex: 0 0 190px; min-height: 0; padding: 6px; border-right: 1px solid var(--line, rgba(0, 0, 0, 0.08)); display: flex; flex-direction: column; gap: 1px; overflow: auto; }
+.eqm-cat {
+  display: flex; flex: none; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent;
+  color: inherit; font: 500 13px var(--ui); text-align: left; cursor: default;
+}
+.eqm-cat span { flex: 1; }
+.eqm-cat .ic { width: 15px; height: 15px; color: var(--text-2, #6e6e73); }
+.eqm-cat:hover, .eqm-cat[aria-selected="true"] { background: var(--fill, rgba(0, 0, 0, 0.05)); }
+.eqm-cat[aria-selected="true"] { color: var(--accent); }
+.eqm-open .ic { color: var(--accent); }
+.eqm-open .pm-key { flex: 0; font-size: 11px; color: var(--text-2, #6e6e73); white-space: nowrap; }
+.eqm-sep { height: 1px; margin: 6px 4px; background: var(--line, rgba(0, 0, 0, 0.08)); }
+.eqm-panel { flex: 1; min-width: 0; min-height: 0; padding: 10px 12px 12px; overflow: auto; }
+.eqm-title { font: 650 12px var(--ui); color: var(--text-2, #6e6e73); margin: 2px 2px 8px; }
+.eqm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(138px, 100%), 1fr)); gap: 6px; }
+.eqm-item {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 74px; padding: 8px 6px;
+  border: 1px solid var(--line, rgba(0, 0, 0, 0.08)); border-radius: 10px; background: var(--surface); color: var(--text); cursor: default; overflow: hidden;
+}
+.eqm-item:hover { border-color: color-mix(in srgb, var(--accent) 50%, transparent); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.eqm-item:active { transform: scale(0.97); }
+.eqm-item small { font: 500 11px var(--ui); color: var(--text-2, #6e6e73); }
+.eq-pv { display: block; max-width: 100%; overflow: hidden; font-size: 14px; line-height: 1.2; text-align: center; }
+.eq-pv.sm { font-size: 12px; }
+
+/* 수식 편집기 */
+.sheet.eq-sheet { width: min(980px, calc(100vw - 28px)); max-height: calc(100dvh - 24px); }
+.sheet.eq-sheet > form { max-height: calc(100dvh - 24px); }
+.eq-body { display: flex; flex-direction: column; gap: 10px; }
+.eq-body > * { flex: none; }
+.eq-head { display: flex; align-items: center; gap: 12px; }
+.eq-head h2 { margin: 0; }
+.eq-head .lead { margin: 2px 0 0; }
+.eq-glyph { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border-radius: 11px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+.eq-glyph .ic { width: 22px; height: 22px; }
+.eq-tabs { display: flex; gap: 2px; max-width: 100%; padding: 2px; border-radius: 9px; background: var(--fill, rgba(0, 0, 0, 0.05)); align-self: flex-start; overflow-x: auto; }
+.eq-tabs button { flex: none; height: 28px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; color: inherit; font: 500 12.5px var(--ui); white-space: nowrap; cursor: default; }
+.eq-tabs button[aria-selected="true"] { background: var(--surface); color: var(--accent); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
+.eq-palette { display: flex; flex-wrap: wrap; gap: 4px; min-height: 40px; }
+.eq-key {
+  display: grid; place-items: center; min-width: 40px; height: 40px; padding: 0 6px; border: 1px solid var(--line, rgba(0, 0, 0, 0.08)); border-radius: 8px;
+  background: var(--surface); color: var(--text); cursor: default;
+}
+.eq-key .eq-pv { font-size: 13px; }
+.eq-key:hover { border-color: color-mix(in srgb, var(--accent) 50%, transparent); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.eq-key:active { transform: scale(0.94); }
+.eq-workspace { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.eq-label { display: block; margin: 0 0 6px; font: 650 12.5px var(--ui); color: var(--text-2, #6e6e73); }
+.eq-preview { height: clamp(150px, 31dvh, 288px); overflow: auto; border-radius: 12px; background: var(--paper, #fff); color: #1d1d1f; box-shadow: inset 0 0 0 1px var(--line, rgba(0, 0, 0, 0.08)); font-size: 26px; }
+.eq-preview-math { display: grid; place-items: center; width: max-content; min-width: 100%; min-height: 100%; padding: 16px; }
+.eq-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.eq-empty { font: 500 13px var(--ui); color: var(--text-3, #aeaeb2); }
+.eq-script-wrap { position: relative; }
+.eq-script { display: block; width: 100%; height: clamp(150px, 31dvh, 288px); min-height: 120px; max-height: 56dvh; font: 14px/1.5 ui-monospace, "Cascadia Mono", Consolas, "D2Coding", monospace; overflow: auto; resize: vertical; }
+.eq-suggest {
+  position: absolute; left: 8px; bottom: calc(100% + 4px); z-index: 5; width: min(420px, calc(100% - 16px)); max-height: 260px; overflow: auto; padding: 4px;
+  border-radius: 10px; background: var(--surface); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.1);
+}
+.eq-sug {
+  display: grid; grid-template-columns: 96px 1fr auto; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 3px 8px; border: 0; border-radius: 7px;
+  background: transparent; color: inherit; text-align: left; cursor: default;
+}
+.eq-sug code { font: 12.5px ui-monospace, Consolas, monospace; }
+.eq-sug small { font: 500 11.5px var(--ui); color: var(--text-2, #6e6e73); white-space: nowrap; }
+.eq-sug-pv .eq-pv { text-align: left; }
+.eq-sug[aria-selected="true"], .eq-sug:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.eq-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font: 500 12.5px var(--ui); color: var(--text-2, #6e6e73); }
+.eq-opts .input { height: 28px; padding: 0 8px; font-size: 12.5px; width: auto; }
+.eq-opts .input.color { width: 40px; padding: 2px; }
+.eq-auto, .eq-opt { display: inline-flex; align-items: center; gap: 6px; }
+.eq-help { margin-left: auto; font-size: 11.5px; }
+.eq-help code, .eq-help kbd { padding: 0 4px; border-radius: 4px; background: var(--fill, rgba(0, 0, 0, 0.05)); font: 11px ui-monospace, Consolas, monospace; }
+
+@media (max-width: 640px) {
+  .eq-menu { flex-direction: column; }
+  .eqm-side { flex: 0 0 auto; flex-direction: row; border-right: 0; border-bottom: 1px solid var(--line, rgba(0, 0, 0, 0.08)); }
+  .eqm-cat { width: auto; }
+  .eqm-cat span { white-space: nowrap; }
+  .eqm-sep { display: none; }
+  .eqm-open { order: -1; }
+  .eqm-open .pm-key { display: none; }
+  .eq-workspace { grid-template-columns: minmax(0, 1fr); }
+  .eq-body { padding: 14px 14px 8px; }
+  .eq-script { height: clamp(120px, 24dvh, 200px); font-size: 16px; }
+  .eq-preview { height: clamp(110px, 21dvh, 180px); }
+  .eq-help { margin-left: 0; }
+  .eq-sug { grid-template-columns: minmax(0, .75fr) minmax(0, 1fr); }
+  .eq-sug small { grid-column: 1 / -1; white-space: normal; }
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .eqm-cat, .eq-tabs button, .eq-key, .eq-sheet .eq-opts .input, .eq-sheet .sheet-foot .btn { min-height: 44px; }
+  .eq-key { min-width: 44px; }
+}

@@ -1,0 +1,86 @@
+/* 각주·미주(notes.js) — 한글처럼 본문엔 위첨자 ‘1)’, 각주는 쪽 글 영역 맨 아래, 미주는 문서 끝 */
+
+/* 본문의 각주·미주 자리 */
+.editor sup.inline-note[data-note-kind="footnote"], .editor sup.inline-note[data-note-kind="endnote"] {
+  font: inherit; font-size: 0.68em; line-height: 0; vertical-align: super; color: inherit; font-weight: inherit;
+  padding: 0 0.06em; border-radius: 3px; cursor: pointer;
+}
+.editor sup.inline-note[data-note-kind="footnote"]:hover, .editor sup.inline-note[data-note-kind="endnote"]:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+
+/* 각주 자리를 비우려고 넣는 임시 것들(저장·되돌리기에 안 들어감) */
+.editor .mg-fnspace { display: inline-block; width: 100%; vertical-align: top; line-height: 0; pointer-events: none; user-select: none; }
+.editor .mg-fnbreak { break-before: column; }
+body.page-view .editor { orphans: 1; widows: 1; }
+
+/* 각주 층과 덩어리 */
+.page-notes { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.page-notes.measuring, .page-notes.measuring * { pointer-events: none !important; }
+.fn-block {
+  position: absolute; left: var(--m-left); right: var(--m-right); transform: translateY(-100%);
+  padding-top: var(--fn-above, 2.5mm); max-height: calc(var(--text-h, 200mm) * 0.7); overflow: hidden;
+  font-family: var(--doc-font); font-size: calc(var(--doc-size, 11pt) * 0.85); line-height: 1.5; color: var(--ink);
+  text-align: justify; word-break: keep-all; overflow-wrap: anywhere;
+}
+.fn-sep { width: 33%; max-width: 100%; height: 0; border-top: 0.6pt solid currentColor; margin: 0 0 1.4mm; }
+.fn-item { display: flow-root; pointer-events: auto; border-radius: 4px; transition: background-color 0.15s ease; }
+.fn-item + .fn-item { margin-top: var(--fn-between, 0.4mm); }
+.fn-num { display: inline; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; font: inherit; letter-spacing: inherit; line-height: inherit; vertical-align: baseline; white-space: pre; color: inherit; cursor: pointer; text-align: left; }
+.fn-num:hover { color: var(--accent); }
+.fn-raise-num .fn-num { font-size: 0.75em; line-height: 0; vertical-align: super; }
+.fn-text { outline: none; white-space: pre-wrap; min-height: 1.5em; cursor: text; border-radius: 3px; }
+.fn-text:empty::before { content: attr(data-placeholder); color: #a1a1a6; }
+.fn-item:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.fn-text:focus { background: color-mix(in srgb, var(--accent) 7%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent); }
+.fn-text :is(p, div), .editor .mg-endnotes .fn-text :is(p, div) { margin: 0; padding: 0; line-height: inherit; text-indent: 0; }
+.fn-text :is(p, div) + :is(p, div) { margin-top: 0.2em; }
+.fn-floating { position: fixed; z-index: 80; inset: auto 20px 44px auto; width: min(35rem, calc(100vw - 40px)); max-height: 35vh; overflow: auto; padding: 14px; color: var(--ink); background: var(--panel, white); border: 1px solid var(--line, #d2d2d7); border-radius: 12px; box-shadow: 0 8px 28px #0002; font: 11pt/1.5 var(--doc-font, sans-serif); }
+.fn-floating[hidden] { display: none; }
+.fn-item.flash { animation: fn-flash 0.9s ease; }
+@keyframes fn-flash { 30% { background: color-mix(in srgb, var(--accent) 18%, transparent); } }
+
+/* 미주: 문서 끝 목록(본문 흐름 안) */
+.editor .mg-endnotes {
+  margin-top: var(--fn-above, 8mm); user-select: none; font-size: 0.85em; line-height: 1.5; text-align: justify; text-indent: 0;
+}
+.editor .mg-endnotes .en-title { font-size: 0.95em; font-weight: 650; margin: 0 0 1mm; color: var(--ink); }
+.editor .mg-endnotes .fn-item { user-select: text; }
+
+/* ---------- 인쇄·PDF: 화면 쪽 보기와 같은 쪽을 그대로 찍는다 ---------- */
+@media print {
+  .fn-floating { display: none !important; }
+  html, body { background: transparent !important; }
+  .paper {
+    --sheet-gap: 0mm !important;
+    width: var(--page-w, 210mm) !important; height: var(--print-h, auto) !important; min-height: 0 !important;
+    padding: 0 var(--m-right) 0 var(--m-left) !important;
+    margin: 0 !important; zoom: 1 !important; overflow: hidden !important; isolation: isolate;
+    background: transparent !important; box-shadow: none !important; border-radius: 0 !important;
+  }
+  /* 쪽이 넘어갈 때 단 사이 틈은 잘려 나가므로(조각 나눔 규칙) 틈 대신 쪽마다 되풀이되는 위·아래 안쪽 여백으로 여백을 만든다 */
+  .paper .editor {
+    column-count: 1; column-fill: auto; column-height: var(--text-h) !important; column-wrap: wrap !important; row-gap: 0 !important;
+    padding-top: calc(var(--m-top) + var(--m-header)) !important; padding-bottom: calc(var(--m-bottom) + var(--m-footer) - 0.3mm) !important;
+    -webkit-box-decoration-break: clone; box-decoration-break: clone;
+    min-height: 0 !important; orphans: 1; widows: 1;
+  }
+  .paper[data-border] .editor { border: 0 !important; padding-left: 0 !important; padding-right: 0 !important; }
+  .paper .editor hr.manual-break { break-after: column !important; }
+  .paper::before, #page-header, #page-footer, #page-watermark, .page-guides { display: none !important; }
+  .paper .page-sheets { display: block !important; }
+  .ps-sheet { position: absolute; left: 0; right: 0; background: var(--page-color, #fff); box-shadow: none !important; }
+  .ps-head, .ps-foot { position: absolute; left: var(--m-left); right: var(--m-right); font: 8.5pt/1.3 var(--ui); color: #86868b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ps-head { top: var(--m-top); }
+  .ps-foot { bottom: var(--m-bottom); }
+  .ps-sheet[data-border="thin"]::before, .ps-sheet[data-border="double"]::before, .ps-sheet[data-border="thick"]::before {
+    content: ""; position: absolute; pointer-events: none;
+    left: calc(var(--m-left) - 4mm); right: calc(var(--m-right) - 4mm); top: calc(var(--m-top) - 2mm); bottom: calc(var(--m-bottom) - 2mm);
+  }
+  .ps-sheet[data-border="thin"]::before { border: 0.75pt solid #6e6e73; }
+  .ps-sheet[data-border="double"]::before { border: 2.5pt double #6e6e73; }
+  .ps-sheet[data-border="thick"]::before { border: 2pt solid #1d1d1f; }
+  .ps-sheet .page-watermark { position: absolute !important; top: 42% !important; }
+  .page-notes { display: block !important; }
+  .fn-text:empty::before { content: none; }
+  .fn-text:focus, .fn-item:hover { background: none !important; box-shadow: none !important; }
+  .editor sup.inline-note[data-note-kind="footnote"], .editor sup.inline-note[data-note-kind="endnote"] { background: none !important; color: inherit !important; }
+}

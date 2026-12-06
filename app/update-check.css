@@ -1,0 +1,66 @@
+/* Insert a row only while the notice is present. The document keeps its own scroll area. */
+.app:has(> .mg-update-banner) {
+  grid-template-rows: 52px auto auto auto auto minmax(0, 1fr) 30px;
+}
+.app:has(> .mg-update-banner) > .toolbar { grid-row: 1; }
+.app:has(> .mg-update-banner) > .ribbon { grid-row: 2; }
+.app:has(> .mg-update-banner) > .fmtbar { grid-row: 3; }
+.app:has(> .mg-update-banner) > .findbar { grid-row: 4; }
+.app:has(> .mg-update-banner) > .workspace { grid-row: 6; }
+.app:has(> .mg-update-banner) > .statusbar { grid-row: 7; }
+
+.mg-update-banner {
+  grid-row: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  min-width: 0;
+  padding: 5px 12px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent-soft), var(--panel) 60%);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.mg-update-banner p {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin: 0;
+}
+.mg-update-banner strong { color: var(--accent-text); }
+.mg-update-actions { display: flex; gap: 4px; }
+.mg-update-actions button {
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 3px 8px;
+  background: transparent;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.mg-update-actions .mg-update-open {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--accent-text);
+  font-weight: 650;
+}
+.mg-update-actions button:hover:not(:disabled) { background: var(--hover); }
+.mg-update-actions button:disabled { opacity: 0.55; }
+.mg-update-progress {
+  flex: 0 1 100%;
+  width: min(100%, 420px);
+  max-width: 420px;
+  height: 6px;
+  accent-color: var(--accent);
+}
+
+@media screen {
+  [data-platform="android"] .mg-update-actions button { min-height: 44px; }
+}
+
+@media print {
+  .mg-update-banner { display: none !important; }
+}

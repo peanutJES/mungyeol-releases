@@ -1,0 +1,19 @@
+.mg-format-cursor {
+  position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none;
+  display: flex; align-items: flex-end; gap: 1px;
+  color: #244bc6; filter: drop-shadow(0 1px 3px rgba(24,37,74,.28));
+  transition: transform 190ms cubic-bezier(.2,.75,.25,1);
+}
+.mg-format-cursor[hidden] { display: none; }
+.mg-format-cursor svg { width: 20px; height: 24px; fill: currentColor; stroke: white; stroke-width: 1.6px; }
+.mg-format-cursor span { background: #244bc6; color: white; border-radius: 5px; padding: 2px 5px; font: 600 11px/1.25 var(--ui); }
+::highlight(mg-format-target) { background: rgba(121,158,255,.32); }
+@media (prefers-reduced-motion: reduce) { .mg-format-cursor { transition: none; } }
+@media screen {
+  .android-compact .workspace.with-ai-assistant.is-formatting #inspector {
+    inset: auto 0 0; width: 100%; height: min(30dvh, 180px); max-height: 30dvh;
+  }
+  .android-compact .workspace.is-formatting .ai-head,
+  .android-compact .workspace.is-formatting #scope-seg { display: none; }
+}
+@media print { .mg-format-cursor { display: none; } }

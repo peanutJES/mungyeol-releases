@@ -1,0 +1,30 @@
+.editor.mg-col-resize, .editor.mg-col-resize * { cursor: col-resize !important; }
+.editor.mg-row-resize, .editor.mg-row-resize * { cursor: row-resize !important; }
+.mg-resizing-table, .mg-resizing-table * { user-select: none !important; }
+.mg-resizing-table .editor { cursor: inherit; }
+/* 표를 통째로 골랐을 때의 손잡이는 한글처럼 작은 네모(누르는 자리는 조금 넓게) */
+.obj-frame[data-kind="표"] .d { pointer-events: auto; touch-action: none; width: 9px; height: 9px; border-radius: 0; background: var(--surface,#fff); box-shadow: 0 0 0 1px var(--accent); }
+.obj-frame[data-kind="표"] .d::before { content: ""; position: absolute; inset: -6px; }
+.obj-frame[data-kind="표"] .d:is(.w,.e) { cursor: ew-resize; }
+.obj-frame[data-kind="표"] .d:is(.n,.s) { cursor: ns-resize; }
+.obj-frame[data-kind="표"] .d:is(.nw,.se) { cursor: nwse-resize; }
+.obj-frame[data-kind="표"] .d:is(.sw,.ne) { cursor: nesw-resize; }
+.table-resize-tools { position: fixed; inset: 0; z-index: 34; pointer-events: none; }
+/* 칸 크기 손잡이: 한글처럼 마우스로는 칸 경계선을 끌어(또는 Ctrl+방향키) 바꾸므로 보이지 않고,
+   손가락으로 쓰는 화면에서만 작은 네모로 보인다 */
+.table-resize-knob { position: fixed; display: none; width: 28px; height: 28px; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; transform: translate(-50%,-50%); pointer-events: auto; touch-action: none; }
+.table-resize-knob::before { content: ""; position: absolute; left: 50%; top: 50%; width: 9px; height: 9px; box-sizing: border-box; transform: translate(-50%,-50%); border: 1px solid var(--accent,#007aff); background: var(--surface,#fff); }
+.table-resize-knob.col { cursor: ew-resize; }
+.table-resize-knob.row { cursor: ns-resize; }
+.table-resize-knob.both { cursor: nwse-resize; }
+.table-resize-knob:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+.table-resize-label { position: fixed; z-index: 55; max-width: calc(100vw - 16px); padding: 6px 10px; border-radius: 8px; background: var(--surface,#fff); color: var(--ink,#222); box-shadow: 0 2px 12px #0003; font: 500 12px/1.5 var(--ui,sans-serif); pointer-events: none; }
+@media (pointer:coarse) {
+  .table-resize-knob { display: block; width: 36px; height: 36px; }
+  .table-resize-knob::before { width: 11px; height: 11px; }
+  .table-resize-knob[hidden] { display: none; }
+  .obj-frame[data-kind="표"] .d { width: 11px; height: 11px; }
+  .obj-frame[data-kind="표"] .d::before { inset: -12px; }
+  .obj-frame.resizable[data-kind="차트"] .d { width: 25px; height: 25px; }
+}
+@media print { .table-resize-tools,.table-resize-label { display: none !important; } }

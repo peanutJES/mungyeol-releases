@@ -1,0 +1,132 @@
+[data-platform="mac"] .toolbar { padding-inline: 82px 12px; }
+[data-platform="mac"] .wco { display: none; }
+
+@media screen {
+  .android-compact .app {
+    height: 100dvh;
+    min-width: 0;
+  }
+  .android-compact #app.app {
+    grid-template-rows: auto auto auto auto minmax(0, 1fr) 44px;
+  }
+  .android-compact #app.app:has(> .mg-update-banner) {
+    grid-template-rows: auto auto auto auto auto minmax(0, 1fr) 44px;
+  }
+  .android-compact :is(.wco, .tb-sep, [data-action="panel-ai"], [data-page="ai"]) { display: none; }
+  .android-compact :is(.tab, .tab-fold, .tb, .fb, .fb-select, .fb-size, .fb-lh) { min-height: 44px; }
+  .android-compact :is(.tab, .tab-fold, .tb, .fb) { min-width: 44px; }
+  .android-compact .tabs { height: 50px; }
+  .android-compact .tab-thumb { height: 44px; }
+  .android-compact .tb-right { gap: 4px; }
+  .android-compact .doc-menu { min-height: 44px; }
+  .android-compact :is(.ribbon, .fmtbar, .tabs) {
+    scrollbar-width: thin;
+    scroll-behavior: auto;
+    overscroll-behavior-x: contain;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .android-compact :is(.ribbon, .fmtbar, .tabs)::-webkit-scrollbar { display: block; height: 4px; }
+  .android-compact .fmtbar { padding-block: 4px; overflow-y: hidden; }
+  .android-compact :is(.fb-group, .fb-select, .fb-size, .fb-lh) { flex: none; }
+  .android-compact .fb.drop { width: 32px; min-width: 32px; margin-left: 0; }
+  .android-compact .fb-steps { display: flex; }
+  .android-compact .fb-steps button { width: 36px; min-height: 44px; }
+  .android-compact .fb-size input { height: 44px; }
+  .android-compact .rb-row { margin-left: 0; padding-inline: 8px; }
+  .android-compact .rb { min-width: 58px; min-height: 44px; }
+  .android-compact .paper-wrap { padding: 18px 6px 85px; }
+  .android-compact .workspace { grid-template-columns: 0 minmax(0, 1fr) 0; }
+  .android-compact .workspace:not(.with-inspector) .inspector,
+  .android-compact .workspace:not(.with-sidebar) .sidebar { visibility: hidden; }
+  .android-compact .workspace.with-inspector .inspector,
+  .android-compact .workspace.with-sidebar .sidebar {
+    position: absolute;
+    z-index: 9;
+    inset-block: 0;
+    inline-size: min(340px, 100%);
+    box-shadow: 0 1px 24px #0003;
+  }
+  .android-compact .workspace.with-inspector .inspector {
+    position: fixed; z-index: 40; inset-block: 8px; inset-inline-end: 8px;
+    inline-size: min(360px, calc(100vw - 16px)); border-radius: 16px;
+  }
+  .android-compact .workspace.with-sidebar .sidebar { inset-inline-start: 0; }
+  .android-compact :is(.inspector, .sidebar) > * { width: auto; max-width: 100%; }
+  .android-compact .insp-page { min-width: 0; overscroll-behavior: contain; }
+  .android-compact .field-row { flex-wrap: wrap; }
+  .android-compact .field-row.colors .swatches { width: 100%; min-width: 0; flex-wrap: wrap; gap: 7px; }
+  .android-compact :is(#text-colors, #mark-colors) { flex-wrap: wrap; gap: 7px; }
+  .android-compact :is(.style-picker, .inspector .select, .stepper) { min-height: 44px; }
+  .android-compact .stepper { flex: none; }
+  .android-compact .stepper button { width: 40px; height: 44px; }
+  .android-compact .swatches .swatch { width: 44px; height: 44px; flex: none; }
+  .android-compact :is(.composer-tool, .send) { width: 44px; height: 44px; }
+  .android-compact .inspector .seg-wide { min-height: 44px; flex: none; margin-right: 62px; }
+  .android-compact .insp-mobile-close {
+    position: absolute; top: 8px; right: 8px; display: grid; place-items: center;
+    width: 44px; height: 44px; max-width: none; padding: 0; border: 0; border-radius: 22px;
+    background: var(--fill); color: var(--text-2);
+  }
+  .android-compact .insp-mobile-close .ic { width: 17px; height: 17px; }
+  .android-compact :is(.row, .key-field) { flex-wrap: wrap; }
+  .android-compact .row :is(.select, .input) { min-width: 0; max-width: 100%; }
+  .android-compact .statusbar { min-inline-size: 0; overflow: hidden; min-height: 44px; }
+  .android-compact :is(.sb-btn, .sb-zoom, .sb-proof) { min-width: 40px; min-height: 40px; }
+  .android-compact .statusbar input[type="range"] { height: 40px; }
+  .android-compact :is(.sheet .btn, .sheet .pill, .sheet .select, .sheet .input, .sheet .row, .sheet-x, .pm-item) { min-height: 44px; }
+  .android-compact .sheet-x { width: 44px; height: 44px; border-radius: 22px; top: 8px; right: 8px; }
+  .android-compact :is(.sheet, .popover, .inspector) :is(input, select, textarea) { max-width: 100%; }
+  .android-compact #popover.popover { min-width: min(210px, calc(100vw - 16px)); max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  .android-compact .table-picker { grid-template-columns: repeat(var(--n), 40px); min-width: max-content; }
+  .android-compact .table-picker span { width: 40px; height: 40px; }
+  .android-compact .popover.table-pop { scrollbar-width: thin; }
+}
+
+@media screen {
+  .android-compact .sheet { width: calc(100vw - 16px); max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  .android-compact .sheet form { max-height: calc(100dvh - 16px); min-width: 0; }
+  .android-compact .sheet-body { padding: 18px 12px 6px; min-width: 0; overscroll-behavior: contain; }
+  .android-compact .sheet-foot { padding: 10px 12px 12px; flex-wrap: wrap; }
+  .android-compact .docinfo-path summary { min-height: 44px; padding-block: 12px; }
+  .android-compact :is(.field-grid, .dlg-grid, .dlg-grid.three, .dlg-grid.six) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .android-compact .field { min-width: 0; }
+  .android-compact .seg-mini { max-width: 100%; min-height: 44px; height: auto; overflow-x: auto; }
+  .android-compact .seg-mini button { min-height: 40px; }
+  .android-compact .welcome { padding: 20px 16px 6px; }
+  .android-compact .welcome h2 { font-size: 21px; }
+  .android-compact .character-body { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .android-compact .character-categories { display: flex; height: auto; max-height: 48px; overflow: auto; padding: 0 0 4px; }
+  .android-compact .character-categories button { flex: none; height: 44px; }
+  .android-compact .character-tabs { min-width: 0; }
+  .android-compact .character-tabs button { flex: none; height: 44px; }
+  .android-compact .character-content { grid-template-rows: minmax(0, 1fr) auto; }
+  .android-compact .character-grid { max-height: min(352px, 45dvh); overflow: auto; scrollbar-width: thin; padding: 2px; }
+  .android-compact .character-grid-row { grid-template-columns: repeat(16, 44px); width: max-content; }
+  .android-compact .character-grid button { height: 44px; }
+  .android-compact .character-pagination button { width: 44px; height: 40px; }
+  .android-compact .character-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 10px; }
+  .android-compact .character-readout { grid-column: 1 / -1; min-width: 0; }
+  .android-compact .character-details input { height: 44px; }
+  .android-compact .character-favorite { grid-column: 1 / -1; height: 44px; }
+  .android-compact .character-recent { flex-wrap: wrap; }
+  .android-compact .character-recent-list { max-width: 100%; }
+  .android-compact .character-recent-list button { min-width: 44px; height: 44px; }
+  .android-compact .ai-setup { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: calc(100dvh - 16px); }
+  .android-compact .ai-setup-side { flex-direction: row; padding: 8px; border-right: 0; border-bottom: 0.5px solid var(--line); }
+  .android-compact .ai-setup-side h2 { flex: none; margin: 0 8px; align-self: center; }
+  .android-compact .ai-setup-side .prov { flex: none; width: 170px; }
+  .android-compact .ai-setup-side .side-note { flex: none; width: 220px; margin: 0; padding: 8px; }
+  .android-compact .ai-setup-body { padding: 60px 14px 10px; }
+  .android-compact .ai-setup-title h3 { font-size: 19px; }
+  .android-compact .key-field .input { flex-basis: 100%; }
+  .android-compact .fr { width: min(384px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); left: 8px !important; top: 8px !important; }
+  .android-compact .fr-head { flex-wrap: wrap; }
+  .android-compact :is(.fr-x, .fr-tool, .fr-drop) { min-width: 40px; min-height: 40px; }
+  .android-compact .fr-input { min-height: 44px; }
+}
+
+@media screen and (max-width: 359px) {
+  .android-compact :is(.field-grid, .dlg-grid, .dlg-grid.three, .dlg-grid.six, .character-details) { grid-template-columns: minmax(0, 1fr); }
+  .android-compact .dlg-grid .field.span2 { grid-column: auto; }
+}

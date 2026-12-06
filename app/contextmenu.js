@@ -1,0 +1,642 @@
+// 한글식 오른쪽 클릭 메뉴와 '서식 맞춰 붙이기'(Ctrl+Shift+V)
+// - 메뉴: 붙이기·문자표·인쇄·글자 모양·문단 모양·스타일·글머리표 및 문단 번호·하이퍼링크·새 메모·채우기▸·교정 부호 넣기▸·
+//   개인 정보 보호▸·번역▸·변경 추적▸·단어 뜻 알아보기. 고른 글·표·그림/도형/차트·틀린 낱말·링크 위에서는 그 자리에 맞는 항목을 위에 더한다.
+// - 하위 메뉴는 마우스를 올리거나 →로 연다. ↑↓ 옮기기, Enter 실행, Esc 닫기, 괄호 속 글자(P 등)로 바로 실행.
+// - 서식 맞춰 붙이기: 클립보드의 글만 가져와 커서 자리의 글자·문단 모양을 그대로 따른다(줄 바꿈은 문단, 엑셀처럼 칸이 맞는 표는 기본 모양 표).
+(() => {
+  "use strict";
+  const MG = window.MG;
+  const { editor, icon, esc } = MG;
+  const R = () => window.MGRibbon;
+  const tool = (tab, id) => R()?.TABS?.[tab]?.tools?.find((t) => t && t !== "|" && t.id === id) || null;
+
+  // ---------------------------------------------------------------- 붙이기(원본 서식 / 서식 맞춤)와 붙이기 옵션
+  // 모든 붙이기(Ctrl+V·Ctrl+Shift+V·도구 줄·오른쪽 클릭)는 여기로 모인다. 붙인 자리를 표지로 기억해 두었다가,
+  // 끝에 뜨는 '붙이기 옵션' 단추로 원본 서식 유지 ↔ 서식 맞춤(글자만)을 바꿔 다시 붙인다(되돌리기 한 번에 한 단계).
+  function gridOf(text) {
+    const rows = text.split("\n");
+    if (rows.length < 2 || !rows.every((r) => r.includes("\t"))) return null;
+    const cells = rows.map((r) => r.split("\t"));
+    const n = cells[0].length;
+    return n >= 2 && cells.every((c) => c.length === n) ? cells : null;
+  }
+  const cleanText = (raw) => {
+    let text = String(raw || "").replace(/\r\n?/g, "\n").replace(/ /g, " ").replace(/[​﻿]/g, "");
+    if (text.endsWith("\n") && text.indexOf("\n") === text.length - 1) text = text.slice(0, -1);
+    return text;
+  };
+  // 서식 맞춤: 글만 넣어 커서 자리의 글자·문단 모양을 따른다. 줄 바꿈은 문단으로, 칸이 고른 탭 표(엑셀)는 기본 모양 표로
+  function insertMatched(text) {
+    const grid = gridOf(text.replace(/\n$/, ""));
+    if (grid) {
+      const row = (cells) => `<tr>${cells.map((c) => `<td>${esc(c.trim()) || "<br>"}</td>`).join("")}</tr>`;
+      MG.insertHTML(`<table><tbody>${grid.map(row).join("")}</tbody></table><p><br></p>`);
+      return;
+    }
+    text.split("\n").forEach((line, i) => {
+      if (i) document.execCommand("insertParagraph");
+      if (line) document.execCommand("insertText", false, line.replace(/\t/g, " "));
+    });
+  }
+  function insertRich(clip) {
+    if (clip.html) MG.insertHTML(MG.sanitize(clip.html.replace(/<!--[\s\S]*?-->/g, "")));
+    else if (clip.text) document.execCommand("insertText", false, clip.text);
+  }
+  // 붙일 자리 앞뒤에 표지를 두고 넣은 뒤, 그 사이를 붙인 범위로 돌려준다
+  const MARK = "⁠";
+  // 표지는 편집할 수 없는 조각이라 커서가 그 안으로 들어가 글이 표지와 함께 지워지는 일이 없다
+  function marker() { const m = document.createElement("span"); m.className = "mg-temp mg-pmark"; m.contentEditable = "false"; m.textContent = MARK; return m; }
+  function placeCaretAfter(node) { const r = document.createRange(); r.setStartAfter(node); r.collapse(true); MG.selectRange(r); }
+  function doPaste(clip, mode, { replace = null } = {}) {
+    if (mode === "match" && !cleanText(clip.text)) { MG.toast("클립보드에 붙일 글이 없어요.", "warn"); return null; }
+    if (mode === "rich" && !clip.html && !clip.text) { MG.toast("클립보드에 붙일 것이 없어요.", "warn"); return null; }
+    if (window.MGNotes?.guardMutation(() => doPaste(clip, mode, { replace }), { range: replace || MG.activeRange() || MG.ui.lastRange })) return null;
+    MG.record();
+    if (replace) { MG.selectRange(replace); document.execCommand("delete"); }
+    else {
+      const r0 = MG.activeRange() || MG.restoreRange();
+      if (!r0 || !editor.contains(r0.commonAncestorContainer)) { editor.focus(); }
+      if (MG.activeRange() && !MG.activeRange().collapsed) document.execCommand("delete");
+    }
+    const r = MG.activeRange();
+    if (!r) return null;
+    const start = marker();
+    r.insertNode(start);
+    placeCaretAfter(start);
+    if (mode === "match") insertMatched(cleanText(clip.text)); else insertRich(clip);
+    const end = marker();
+    const r2 = MG.activeRange();
+    if (r2) { r2.collapse(false); r2.insertNode(end); }
+    // 표지 사이가 붙인 범위. 살아 있는 Range라 표지를 걷어도 자리를 따라간다(문서·되돌리기 기록에는 표지가 남지 않는다)
+    const range = document.createRange();
+    if (start.isConnected) range.setStartAfter(start); else range.setStart(editor, 0);
+    if (end.isConnected) range.setEndBefore(end); else range.setEnd(editor, editor.childNodes.length);
+    start.remove();
+    end.remove();
+    lastPaste = { clip, mode, range };
+    const caret = range.cloneRange(); caret.collapse(false); MG.selectRange(caret);
+    MG.rememberRange();
+    MG.commit();
+    showChip();
+    return range;
+  }
+  let lastPaste = null;
+  function pastedRange() {
+    const r = lastPaste?.range;
+    return r && r.startContainer.isConnected && r.endContainer.isConnected && editor.contains(r.commonAncestorContainer) ? r : null;
+  }
+  function dropAnchors() { lastPaste = null; }
+
+  // ---------------- 붙이기 옵션 단추
+  const chip = document.createElement("div");
+  chip.className = "pm-chip";
+  chip.hidden = true;
+  chip.innerHTML = `<button type="button" class="pm-chip-btn" aria-haspopup="menu" aria-label="붙이기 옵션 (Ctrl)" title="붙이기 옵션 (Ctrl)">${icon("paste")}<span>(Ctrl)</span>${icon("chevronDown")}</button>
+    <div class="pm-panel" role="menu" hidden><div class="pm-panel-title">붙이기 옵션</div><div class="pm-opts">
+      <button type="button" class="pm-opt" data-mode="rich" role="menuitemradio" title="원본 서식 유지 — 복사한 곳의 글꼴·크기·색·표를 그대로">${icon("paste")}<small>원본 서식 유지</small></button>
+      <button type="button" class="pm-opt" data-mode="match" role="menuitemradio" title="서식 맞춤(글자만 남기기) — 붙일 자리의 글자·문단 모양을 따름">${icon("pastePlain")}<small>서식 맞춤</small></button>
+    </div></div>`;
+  document.body.append(chip);
+  const chipBtn = chip.querySelector(".pm-chip-btn"), panel = chip.querySelector(".pm-panel");
+  let chipScroll = 0;
+  function placeChip() {
+    const r = pastedRange();
+    if (!r) { hideChip(); return; }
+    const rects = [...r.getClientRects()].filter((x) => x.width || x.height);
+    const end = rects[rects.length - 1] || r.getBoundingClientRect();
+    const c = MG.canvas.getBoundingClientRect();
+    if (end.bottom < c.top || end.top > c.bottom) { chip.style.visibility = "hidden"; return; }
+    chip.style.visibility = "";
+    chip.style.left = `${Math.min(end.right + 4, window.innerWidth - chip.offsetWidth - 8)}px`;
+    chip.style.top = `${Math.min(end.bottom + 2, window.innerHeight - 40)}px`;
+  }
+  function showChip() {
+    chip.hidden = false;
+    panel.hidden = true;
+    chipScroll = MG.canvas.scrollTop;
+    chip.classList.remove("in"); void chip.offsetWidth; chip.classList.add("in");
+    requestAnimationFrame(placeChip);
+  }
+  function hideChip() {
+    if (chip.hidden) return;
+    chip.hidden = true;
+    panel.hidden = true;
+    dropAnchors();
+  }
+  function togglePanel(open = panel.hidden) {
+    panel.hidden = !open;
+    chip.querySelectorAll(".pm-opt").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.mode === lastPaste?.mode)));
+    if (open) (chip.querySelector(`.pm-opt[data-mode="${lastPaste?.mode === "rich" ? "match" : "rich"}"]`) || chip.querySelector(".pm-opt"))?.focus();
+    requestAnimationFrame(placeChip);
+  }
+  function choose(mode) {
+    const r = pastedRange();
+    if (!r || !lastPaste) { hideChip(); return; }
+    if (mode === lastPaste.mode) { panel.hidden = true; editor.focus(); const c = r.cloneRange(); c.collapse(false); MG.selectRange(c); return; }
+    const clip = lastPaste.clip;
+    // 지금 붙인 범위를 지우고 다른 방식으로 다시 붙인다(한 번의 되돌리기 단계)
+    lastPaste = null;
+    editor.focus();
+    busyPaste = true;
+    try { doPaste(clip, mode, { replace: r.cloneRange() }); } finally { busyPaste = false; }
+    MG.toast(mode === "match" ? "서식을 맞춰 다시 붙였어요." : "원본 서식으로 다시 붙였어요.");
+  }
+  chip.addEventListener("pointerdown", (e) => { if (e.target.closest("button")) e.preventDefault(); });
+  chipBtn.addEventListener("click", () => togglePanel());
+  chip.addEventListener("click", (e) => { const o = e.target.closest(".pm-opt"); if (o) choose(o.dataset.mode); });
+  chip.addEventListener("keydown", (e) => {
+    const opts = [...chip.querySelectorAll(".pm-opt")];
+    const i = opts.indexOf(document.activeElement);
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") { opts[(i + 1) % opts.length].focus(); e.preventDefault(); }
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") { opts[(i - 1 + opts.length) % opts.length].focus(); e.preventDefault(); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); panel.hidden = true; editor.focus(); const r = pastedRange(); if (r) { const c = r.cloneRange(); c.collapse(false); MG.selectRange(c); } }
+  });
+  // Ctrl만 눌렀다 떼면 옵션을 연다(한글·워드처럼). 다른 키를 치면 단추가 사라진다
+  let ctrlAlone = false;
+  document.addEventListener("keydown", (e) => {
+    if (chip.hidden) return;
+    if (e.key === "Control") { ctrlAlone = !e.repeat; return; }
+    ctrlAlone = false;
+    if (chip.contains(e.target)) return;
+    if (["Shift", "Alt", "Meta", "CapsLock"].includes(e.key)) return;
+    hideChip();
+  }, true);
+  document.addEventListener("keyup", (e) => { if (e.key === "Control" && ctrlAlone && !chip.hidden) { ctrlAlone = false; togglePanel(); } });
+  document.addEventListener("pointerdown", (e) => { if (!chip.hidden && !chip.contains(e.target)) hideChip(); }, true);
+  MG.canvas.addEventListener("scroll", () => { if (chip.hidden) return; if (Math.abs(MG.canvas.scrollTop - chipScroll) > 400) hideChip(); else placeChip(); }, { passive: true });
+  window.addEventListener("resize", () => { if (!chip.hidden) placeChip(); });
+  editor.addEventListener("input", () => { if (!chip.hidden && !busyPaste) hideChip(); });
+  let busyPaste = false;
+
+  // ---------------- 붙이기 이벤트
+  let matchNext = false;
+  document.addEventListener("keydown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey || e.key.toLowerCase() !== "v") return;
+    if (!editor.contains(e.target) && e.target !== editor) return;
+    matchNext = true; // 브라우저가 곧 붙이기 이벤트를 보낸다 — 거기서 글만 받는다
+    setTimeout(() => { matchNext = false; }, 400);
+  }, true);
+  editor.addEventListener("paste", (e) => {
+    if (e.defaultPrevented) return;
+    const dt = e.clipboardData;
+    if (!dt) return;
+    const clip = { html: dt.getData("text/html") || "", text: dt.getData("text/plain") || "" };
+    const mode = matchNext ? "match" : "rich";
+    matchNext = false;
+    // 그림만 있는 붙이기는 그림 넣기로(옵션 단추 없이)
+    if (!clip.html && !clip.text) {
+      const file = [...(dt.files || [])].find((f) => f.type.startsWith("image/"));
+      if (file) { e.preventDefault(); e.stopImmediatePropagation(); MG.insertImage(file); }
+      return;
+    }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    hideChip();
+    busyPaste = true;
+    try { doPaste(clip, mode); } finally { busyPaste = false; }
+  }, true);
+  async function pasteFromClipboard(mode) {
+    MG.restoreRange();
+    hideChip();
+    try {
+      const clip = { html: "", text: "" };
+      if (mode === "match") clip.text = await navigator.clipboard.readText();
+      else {
+        for (const it of await navigator.clipboard.read()) {
+          if (it.types.includes("text/html")) clip.html = await (await it.getType("text/html")).text();
+          if (it.types.includes("text/plain")) clip.text = await (await it.getType("text/plain")).text();
+          const img = it.types.find((t) => t.startsWith("image/"));
+          if (img && !clip.html && !clip.text) { const blob = await it.getType(img); MG.insertImage(new File([blob], "clipboard.png", { type: img })); return; }
+        }
+        if (!clip.text) clip.text = await navigator.clipboard.readText().catch(() => "");
+      }
+      MG.restoreRange();
+      busyPaste = true;
+      try { doPaste(clip, mode); } finally { busyPaste = false; }
+    } catch { MG.toast("붙이기는 Ctrl+V를 눌러 주세요.", "warn"); }
+  }
+  const pasteMatch = (text) => { busyPaste = true; try { return doPaste({ html: "", text }, "match"); } finally { busyPaste = false; } };
+
+  // ---------------------------------------------------------------- 메뉴 그리기
+  const root = document.createElement("div");
+  root.className = "cm-root";
+  root.hidden = true;
+  root.setAttribute("role", "presentation");
+  document.body.append(root);
+  let panels = []; // [{el, items, index}]
+  let anchor = null;
+  function anchorAt(x, y) {
+    if (!anchor) { anchor = document.createElement("div"); anchor.className = "cm-anchor"; document.body.append(anchor); }
+    Object.assign(anchor.style, { left: `${x}px`, top: `${y}px` });
+    return anchor;
+  }
+  const mnemonic = (label, key) => (key ? `${esc(label)}<span class="cm-key">(<u>${esc(key)}</u>)</span>` : esc(label));
+  function renderPanel(items, x, y, level, fromRect) {
+    const el = document.createElement("div");
+    el.className = "cm-panel";
+    el.setAttribute("role", "menu");
+    el.innerHTML = items.map((it, i) => {
+      if (it === "-") return '<div class="cm-sep" role="separator"></div>';
+      if (it.title) return `<div class="cm-title">${esc(it.title)}</div>`;
+      const dis = it.disabled ? " disabled aria-disabled=\"true\"" : "";
+      return `<button type="button" class="cm-item${it.strong ? " strong" : ""}${it.danger ? " danger" : ""}" role="menuitem" data-i="${i}"${dis}${it.sub ? ' aria-haspopup="menu"' : ""}>` +
+        `<span class="cm-ic">${it.icon ? icon(it.icon) : ""}</span><span class="cm-label">${mnemonic(it.label, it.key)}</span>` +
+        `${it.shortcut ? `<span class="cm-short">${esc(it.shortcut)}</span>` : ""}${it.sub ? `<span class="cm-sub">${icon("chevronRight")}</span>` : ""}${it.checked ? `<span class="cm-check">${icon("check")}</span>` : ""}</button>`;
+    }).join("");
+    root.append(el);
+    const w = el.offsetWidth, h = el.offsetHeight, W = window.innerWidth, H = window.innerHeight;
+    let left = x, top = y;
+    if (fromRect) {
+      left = fromRect.right - 4;
+      if (left + w > W - 8) left = Math.max(8, fromRect.left - w + 4);
+      top = fromRect.top - 6;
+    } else if (left + w > W - 8) left = Math.max(8, x - w);
+    if (top + h > H - 8) top = Math.max(8, H - h - 8);
+    el.style.left = `${Math.round(left)}px`;
+    el.style.top = `${Math.round(top)}px`;
+    el.style.transformOrigin = fromRect ? (left < fromRect.left ? "top right" : "top left") : `${x >= left + w - 2 ? "right" : "left"} top`;
+    const p = { el, items, index: -1, level };
+    el.addEventListener("pointermove", (e) => { const b = e.target.closest(".cm-item"); if (b && !b.disabled) hover(p, Number(b.dataset.i), true); });
+    el.addEventListener("click", (e) => { const b = e.target.closest(".cm-item"); if (b && !b.disabled) activate(p, Number(b.dataset.i)); });
+    el.addEventListener("pointerdown", (e) => e.preventDefault());
+    panels.push(p);
+    return p;
+  }
+  let subTimer = 0;
+  function hover(p, i, fromMouse) {
+    if (p.index === i && (!fromMouse || panels[panels.indexOf(p) + 1])) return;
+    p.index = i;
+    p.el.querySelectorAll(".cm-item").forEach((b) => b.classList.toggle("on", Number(b.dataset.i) === i));
+    // 더 깊은 하위 메뉴는 닫는다
+    const at = panels.indexOf(p);
+    clearTimeout(subTimer);
+    const it = p.items[i];
+    const close = () => { while (panels.length > at + 1) panels.pop().el.remove(); };
+    if (it?.sub && !it.disabled) {
+      const open = () => { close(); const b = p.el.querySelector(`[data-i="${i}"]`); const sp = renderPanel(typeof it.sub === "function" ? it.sub() : it.sub, 0, 0, p.level + 1, b.getBoundingClientRect()); if (!fromMouse) focusFirst(sp); };
+      if (fromMouse) subTimer = setTimeout(open, 120); else open();
+    } else if (fromMouse) subTimer = setTimeout(close, 160);
+    else close();
+  }
+  function focusFirst(p) { const i = p.items.findIndex((it) => it !== "-" && !it.title && !it.disabled); if (i >= 0) hover(p, i, false); }
+  function activate(p, i) {
+    const it = p.items[i];
+    if (!it || it.disabled) return;
+    if (it.sub) { hover(p, i, false); return; }
+    const rect = p.el.querySelector(`[data-i="${i}"]`)?.getBoundingClientRect();
+    const a = rect ? anchorAt(rect.left, rect.top) : anchorAt(lastXY[0], lastXY[1]);
+    close();
+    if (it.keep !== true) MG.restoreRange();
+    Promise.resolve().then(() => it.run?.(a)).then(() => setTimeout(() => R()?.reflect?.(), 30)).catch(MG.report);
+  }
+  function close() {
+    clearTimeout(subTimer);
+    for (const p of panels) p.el.remove();
+    panels = [];
+    root.hidden = true;
+  }
+  let lastXY = [0, 0];
+  function open(items, x, y) {
+    close();
+    MG.hidePopover?.();
+    MG.hideSelbar?.();
+    lastXY = [x, y];
+    root.hidden = false;
+    renderPanel(items, x, y, 0, null);
+  }
+  document.addEventListener("pointerdown", (e) => { if (!root.hidden && !root.contains(e.target)) close(); }, true);
+  window.addEventListener("blur", close);
+  window.addEventListener("resize", close);
+  MG.canvas.addEventListener("scroll", close, { passive: true });
+  document.addEventListener("keydown", (e) => {
+    if (root.hidden) return;
+    const p = panels[panels.length - 1];
+    const step = (d) => {
+      const n = p.items.length;
+      let i = p.index;
+      for (let k = 0; k < n; k++) { i = (i + d + n) % n; const it = p.items[i]; if (it !== "-" && !it.title && !it.disabled) break; }
+      hover(p, i, false);
+      if (panels[panels.length - 1] !== p) { panels.pop().el.remove(); }
+    };
+    if (e.key === "ArrowDown") step(1);
+    else if (e.key === "ArrowUp") step(-1);
+    else if (e.key === "ArrowRight") { if (p.items[p.index]?.sub) hover(p, p.index, false); }
+    else if (e.key === "ArrowLeft" || (e.key === "Escape" && panels.length > 1)) { if (panels.length > 1) { panels.pop().el.remove(); } else if (e.key === "Escape") close(); }
+    else if (e.key === "Escape") close();
+    else if (e.key === "Enter" || e.key === " ") { if (p.index >= 0) activate(p, p.index); }
+    else if (e.key === "Tab") close();
+    else if (/^[a-z0-9]$/i.test(e.key) && !e.ctrlKey && !e.altKey) {
+      const i = p.items.findIndex((it) => it && it.key && it.key.toLowerCase() === e.key.toLowerCase() && !it.disabled);
+      if (i >= 0) activate(p, i); else return;
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+
+  // ---------------------------------------------------------------- 항목 만들기
+  const stamp = () => { const d = new Date(); const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+  const author = () => R()?.prefs?.author || "나";
+  const markHTML = (tag, text) => `<${tag} class="trk-${tag}" data-author="${esc(author())}" data-time="${stamp()}">${esc(text)}</${tag}>`;
+  function selectionRange() { const r = MG.restoreRange(); return r && editor.contains(r.commonAncestorContainer) ? r : null; }
+  function askText(title, lead, ok, cb, value = "") {
+    MG.simpleSheet({ glyph: "proof", title, lead, ok, body: `<label class="field"><span>글자</span><input class="input" name="t" value="${esc(value)}" autofocus></label>`, onSubmit: (d) => { const t = String(d.get("t") || ""); if (!t) throw new Error("글자를 적어 주세요."); cb(t); } });
+  }
+  function proofMarks(hasSel) {
+    const Rv = window.MGReview;
+    return [
+      { label: "지움표", key: "D", icon: "trash", disabled: !hasSel, run: () => { const r = selectionRange(); if (!r) return; MG.record(); Rv.markDeleted(r); MG.commit(); MG.toast("지울 곳을 표시했어요. 변경 추적에서 적용하면 지워져요."); } },
+      { label: "넣음표…", key: "I", icon: "textAppend", run: () => askText("넣음표", "커서 자리에 넣을 글자를 표시해요.", "표시", (t) => { MG.restoreRange(); MG.record(); MG.insertHTML(markHTML("ins", t)); MG.commit(); }) },
+      { label: "고침표…", key: "C", icon: "rename", disabled: !hasSel, run: () => { const r = selectionRange(); if (!r) return; const old = r.toString(); askText("고침표", `‘${old.slice(0, 30)}’을(를) 무엇으로 고칠지 표시해요.`, "표시", (t) => { const x = MG.restoreRange(); MG.record(); const { last } = Rv.markDeleted(x); if (last) { const y = document.createRange(); y.setStartAfter(last); y.collapse(true); MG.selectRange(y); } MG.insertHTML(markHTML("ins", t)); MG.commit(); }, old); } },
+      { label: "띄움표", key: "S", icon: "spacingWide", run: () => { MG.restoreRange(); MG.record(); MG.insertHTML(markHTML("ins", " ")); MG.commit(); } },
+      { label: "붙임표", key: "J", icon: "spacingNarrow", run: () => {
+        let r = selectionRange(); if (!r) return;
+        if (r.collapsed) { const c = r.startContainer, o = r.startOffset; if (c.nodeType === 3 && c.data[o] === " ") { r = document.createRange(); r.setStart(c, o); r.setEnd(c, o + 1); } else if (c.nodeType === 3 && c.data[o - 1] === " ") { r = document.createRange(); r.setStart(c, o - 1); r.setEnd(c, o); } else { MG.toast("붙일 띄어쓰기 바로 옆에 커서를 두세요.", "warn"); return; } }
+        else if (!/^\s+$/.test(r.toString())) { MG.toast("붙일 띄어쓰기만 골라 주세요.", "warn"); return; }
+        MG.record(); Rv.markDeleted(r); MG.commit();
+      } },
+      "-",
+      { label: "메모 고침표", key: "M", icon: "noteAdd", run: () => MG.insertNote("comment") },
+    ];
+  }
+  function fillItems() {
+    const d = new Date();
+    const date = `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일`;
+    const time = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    const page = Number((document.getElementById("sb-pages")?.textContent.match(/(\d+)/) || [])[1]) || 1;
+    const ins = (t) => () => { MG.restoreRange(); MG.record(); MG.insertHTML(esc(t)); MG.commit(); };
+    return [
+      { label: `오늘 날짜 · ${date}`, key: "D", icon: "calendar", run: ins(date) },
+      { label: `지금 시각 · ${time}`, key: "T", icon: "calendar", run: ins(time) },
+      { label: "날짜·시간 모양 고르기…", key: "F", icon: "calendar", run: (a) => tool("insert", "date")?.run(a) },
+      "-",
+      { label: `문서 제목 · ${(MG.doc.title || "제목 없는 문서").slice(0, 18)}`, key: "N", icon: "doc", run: ins(MG.doc.title || "제목 없는 문서") },
+      { label: `쪽 번호 · ${page}`, key: "P", icon: "pageNumber", run: ins(String(page)) },
+      { label: `전체 쪽 수 · ${MG.ui.pages || 1}`, key: "A", icon: "pageNumber", run: ins(String(MG.ui.pages || 1)) },
+      { label: `글쓴이 · ${author()}`, key: "W", icon: "rename", run: ins(author()) },
+    ];
+  }
+  function privacyItems(hasSel) {
+    return [
+      { label: "개인 정보 찾기", key: "F", icon: "shield", run: () => MG.privacyCheck() },
+      { label: "찾아서 감추기…", key: "P", icon: "mask", run: (a) => tool("security", "privacy")?.run(a) },
+      { label: "고른 글자 감추기", key: "S", icon: "eyeOff", disabled: !hasSel, run: () => {
+        const r = selectionRange(); if (!r || r.collapsed) return;
+        const t = r.toString();
+        MG.record(); MG.exec("insertText", t.replace(/[^\s]/g, "●")); MG.commit();
+        MG.toast(`${t.replace(/\s/g, "").length}자를 ●로 감췄어요.`);
+      } },
+    ];
+  }
+  function translateItems(hasSel) {
+    // 언어를 골라 옮긴다(사용자 요청 2026-11-29). 목록에 없으면 ‘다른 언어…’에서 고르거나 적는다
+    const go = (lang) => () => { localStorage.setItem("mg.translateLang", lang); return MG.runAI({ action: "translate", lang }); };
+    const last = localStorage.getItem("mg.translateLang");
+    const base = [["영어", "E"], ["한국어", "K"], ["일본어", "J"], ["중국어(간체)", "C"], ["중국어(번체)", "T"], ["스페인어", "S"], ["프랑스어", "F"], ["독일어", "G"], ["베트남어", "V"]];
+    const list = last && !base.some(([l]) => l === last) ? [[last, "L"], ...base] : base;
+    return [
+      ...list.map(([l, key]) => ({ label: `${l}로`, key, icon: "globe", run: go(l) })),
+      "-",
+      { label: "다른 언어…", key: "O", icon: "globe", run: () => MG.runAI({ action: "translate" }) },
+    ];
+  }
+  function trackItems() {
+    const Rv = window.MGReview;
+    const marks = editor.querySelectorAll("ins.trk-ins, del.trk-del").length;
+    return [
+      { label: Rv?.trk?.on ? "변경 내용 추적 끄기" : "변경 내용 추적 켜기", key: "T", icon: "trackChanges", checked: !!Rv?.trk?.on, run: () => Rv.startTracking() },
+      "-",
+      { label: "적용", key: "A", icon: "check", disabled: !marks, run: () => Rv.resolveSome(true, false) },
+      { label: "되돌림", key: "R", icon: "close", disabled: !marks, run: () => Rv.resolveSome(false, false) },
+      { label: "이전 변경", key: "P", icon: "chevronUp", disabled: !marks, run: () => Rv.nextChange(-1) },
+      { label: "다음 변경", key: "N", icon: "chevronDown", disabled: !marks, run: () => Rv.nextChange(1) },
+      "-",
+      { label: "모두 적용", icon: "checkAll", disabled: !marks, run: () => Rv.resolveSome(true, true) },
+      { label: "모두 되돌림", icon: "close", disabled: !marks, run: () => Rv.resolveSome(false, true) },
+    ];
+  }
+  function asCharItem(el) {
+    return { label: "글자처럼 취급", icon: "text", checked: !!window.MGObjects?.isAsChar(el), run: () => window.MGObjects?.toggleAsChar(el) };
+  }
+  function tableItems(cell) {
+    const op = (o) => () => { MG.record(); R().tableOp(o); };
+    const t = (id) => (a) => tool("table", id)?.run(a);
+    return [
+      { label: "표 선택", icon: "table", sub: window.MGObjects?.tableSelectionItems(cell) },
+      { label: "줄·칸 넣기", key: "I", icon: "rowBelow", sub: [
+        { label: "위에 줄", icon: "rowAbove", run: op("rowAbove") }, { label: "아래에 줄", icon: "rowBelow", run: op("rowBelow") },
+        { label: "왼쪽에 칸", icon: "colLeft", run: op("colLeft") }, { label: "오른쪽에 칸", icon: "colRight", run: op("colRight") },
+      ] },
+      { label: "줄·칸 지우기", key: "E", icon: "rowDel", sub: [{ label: "줄 지우기", icon: "rowDel", run: op("rowDel") }, { label: "칸 지우기", icon: "colDel", run: op("colDel") }] },
+      { label: "셀 합치기", key: "J", icon: "merge", run: t("merge") },
+      { label: "셀 나누기", key: "S", icon: "split", run: t("split") },
+      { label: "셀 테두리…", icon: "tableStyle", run: t("cellborder") },
+      { label: "표 속성", key: "Q", icon: "tableStyle", sub: [
+        asCharItem(cell?.closest("table")),
+        { label: "표 모양…", icon: "tableStyle", run: t("tstyle") },
+        { label: "셀 배경…", icon: "fill", run: t("cellbg") },
+        { label: "계산식…", icon: "calc", run: t("calc") },
+        { label: "표를 차트로", icon: "chart", run: t("tochart") },
+        "-",
+        { label: "표 지우기", icon: "tableDel", danger: true, run: t("tableDel") },
+      ] },
+    ];
+  }
+  function objectItems(el) {
+    const kind = el.tagName === "IMG" ? "image" : el.classList.contains("mg-chart") ? "chart" : "shape";
+    const name = { image: "그림", chart: "차트", shape: "도형" }[kind];
+    const rot = (o) => () => window.MGRotate?.rotate(el, o);
+    const t = (tab, id) => (a) => tool(tab, id)?.run(a);
+    const shapeUpd = (patch) => () => window.MGShape?.update(el, patch);
+    const sizeSub = kind === "image" ? [["s25", "25%"], ["s50", "50%"], ["s75", "75%"], ["s100", "본문 폭"], ["sauto", "원래 크기"]].map(([id, l]) => ({ label: l, run: t("image", id) }))
+      : kind === "chart" ? [{ label: "크기 고르기…", run: t("chart", "csize") }, { label: "높이 고르기…", run: t("chart", "cratio") }]
+        : [{ label: "크기…", run: () => { const d = window.MGShape.dataOf(el); MG.simpleSheet({ glyph: "paperSize", title: "도형 크기", ok: "적용", body: `<div class="field-grid"><label class="field"><span>너비(px)</span><input class="input" name="w" type="number" min="16" max="1200" value="${d.w}"></label><label class="field"><span>높이(px)</span><input class="input" name="h" type="number" min="4" max="1600" value="${d.h}"></label></div>`, onSubmit: (f) => window.MGShape.update(el, { w: Number(f.get("w")) || d.w, h: Number(f.get("h")) || d.h }) }); } }];
+    const placeSub = kind === "image" ? [asCharItem(el), ...[["il", "왼쪽(글 어울림)"], ["ic", "가운데"], ["ir", "오른쪽(글 어울림)"]].map(([id, l]) => ({ label: l, run: t("image", id) }))]
+      : kind === "chart" ? [asCharItem(el), ...[["cleft", "왼쪽"], ["ccenter", "가운데"], ["cright", "오른쪽"], ["cwrap", "글 감싸기"]].map(([id, l]) => ({ label: l, run: t("chart", id) }))]
+        : [["", "글자처럼 취급"], ["left", "왼쪽(글 어울림)"], ["center", "가운데"], ["right", "오른쪽(글 어울림)"]].map(([v, l]) => ({ label: l, run: shapeUpd({ align: v }) }));
+    return [
+      { title: name },
+      { label: "회전", key: "R", icon: "rotateRight", sub: [
+        { label: "오른쪽으로 90°", icon: "rotateRight", run: rot("right") }, { label: "왼쪽으로 90°", icon: "rotateLeft", run: rot("left") },
+        "-", { label: "좌우 대칭", icon: "flipH", run: rot("flipH") }, { label: "상하 대칭", icon: "flipV", run: rot("flipV") },
+        "-", { label: "회전·대칭 없애기", icon: "refresh", run: rot("reset") },
+      ] },
+      { label: "크기", key: "Z", icon: "paperSize", sub: sizeSub },
+      { label: "배치", key: "W", icon: "imgCenter", sub: placeSub },
+      ...(kind === "chart" ? [{ label: "자료 편집…", icon: "table", run: t("chart", "cdata") }] : []),
+      ...(kind === "image" ? [{ label: "그림 바꾸기…", icon: "photo", run: t("image", "ireplace") }] : []),
+      { label: `${name} 지우기`, icon: "trash", danger: true, run: () => window.MGObjects?.confirmRemove([el]) },
+    ];
+  }
+  function linkItems(a) {
+    return [
+      { label: "링크 열기", key: "O", icon: "external", run: () => window.MGLinks.open(a) },
+      { label: "링크 고치기…", key: "E", icon: "link", run: () => { const r = document.createRange(); r.selectNodeContents(a); MG.selectRange(r); MG.rememberRange(); MG.insertLink(); }, keep: true },
+      { label: "링크 지우기", key: "U", icon: "close", run: () => { MG.record(); a.replaceWith(...a.childNodes); MG.commit(); } },
+    ];
+  }
+  function spellItems(issue) {
+    return [
+      { title: `${issue.type === "spelling" ? "맞춤법" : "띄어쓰기"} · ${issue.message}` },
+      { label: issue.replacement, icon: "check", strong: true, run: () => { if (issue.range.toString() === issue.original) { MG.selectRange(issue.range); MG.record(); MG.exec("insertText", issue.replacement); MG.commit(); } }, keep: true },
+      { label: "이 문서에서 무시", icon: "eyeOff", run: () => { MG.ui.ignored = (MG.ui.ignored || new Set()).add(issue.original); CSS.highlights?.get(`proof-${issue.type}`)?.delete(issue.range); MG.refreshProof(); }, keep: true },
+    ];
+  }
+
+  function build({ issue, link, table, obj, hasSel }) {
+    const items = [];
+    if (issue) items.push(...spellItems(issue), "-");
+    if (link) items.push(...linkItems(link), "-");
+    if (obj) items.push(...objectItems(obj), "-");
+    if (hasSel) items.push(
+      { label: "오려 두기", key: "X", icon: "cut", shortcut: "Ctrl+X", run: () => { MG.restoreRange(); document.execCommand("cut"); MG.commit(); } },
+      { label: "복사하기", key: "O", icon: "copy", shortcut: "Ctrl+C", keep: true, run: () => tool("edit", "copy").run() }
+    );
+    items.push(
+      { label: "붙이기", key: "P", icon: "paste", shortcut: "Ctrl+V", run: () => pasteFromClipboard("rich") },
+      { label: "서식 맞춰 붙이기", key: "W", icon: "pastePlain", shortcut: "Ctrl+Shift+V", run: () => pasteFromClipboard("match") },
+      { label: "문자표", key: "C", icon: "symbol", shortcut: "Ctrl+F10", run: () => MG.insertSymbol() },
+      "-",
+      { label: "인쇄", key: "R", icon: "print", shortcut: "Alt+P", run: () => MG.printDoc() },
+      "-",
+    );
+    if (table) items.push({ title: "표" }, ...tableItems(table), "-");
+    items.push(
+      { label: "글자 모양", key: "L", icon: "charShape", shortcut: "Alt+L", run: (a) => tool("edit", "charshape")?.run(a) },
+      { label: "문단 모양", key: "M", icon: "paraShape", shortcut: "Alt+T", run: (a) => tool("edit", "parashape")?.run(a) },
+      { label: "스타일", key: "S", icon: "styles", shortcut: "F6", run: (a) => tool("edit", "styles")?.run(a) },
+      { label: "글머리표 및 문단 번호", key: "N", icon: "listNumber", sub: [
+        { label: "문단 번호…", icon: "listNumber", run: (a) => tool("format", "numbering")?.run(a) },
+        { label: "글머리표…", icon: "listBullet", run: (a) => tool("format", "bullets")?.run(a) },
+        "-",
+        { label: "목록 없애기", icon: "close", run: () => { MG.restoreRange(); if (document.queryCommandState("insertUnorderedList")) MG.exec("insertUnorderedList"); else if (document.queryCommandState("insertOrderedList")) MG.exec("insertOrderedList"); } },
+      ] },
+      "-",
+      { label: "하이퍼링크", key: "Y", icon: "link", shortcut: "Ctrl+K,H", run: () => MG.insertLink() },
+      { label: "새 메모", key: "T", icon: "noteAdd", run: () => MG.insertNote("comment") },
+      { label: "채우기", key: "I", icon: "textAppend", sub: fillItems },
+      { label: "교정 부호 넣기", key: "V", icon: "proof", sub: () => proofMarks(hasSel) },
+      { label: "개인 정보 보호", key: "A", icon: "shield", sub: () => privacyItems(hasSel) },
+      "-",
+      { label: "번역", key: "B", icon: "globe", sub: () => translateItems(hasSel) },
+      "-",
+      { label: "변경 추적", key: "K", icon: "trackChanges", sub: trackItems },
+      "-",
+      { label: "단어 뜻 알아보기", key: "D", icon: "summary", shortcut: "F12", disabled: !wordAt(), run: () => lookup() },
+    );
+    // 붙이기 줄에 같은 글자(V)가 둘이면 교정 부호 쪽 글자를 비운다
+    const seen = new Set();
+    for (const it of items) if (it && it.key) { if (seen.has(it.key)) it.key = null; else seen.add(it.key); }
+    return items;
+  }
+
+  // ---------------------------------------------------------------- 단어 뜻 알아보기(F12)
+  function wordAt() {
+    const r = MG.activeRange() || MG.ui.lastRange;
+    if (!r || !editor.contains(r.commonAncestorContainer)) return "";
+    if (!r.collapsed) return r.toString().trim().slice(0, 40);
+    const n = r.startContainer;
+    if (n.nodeType !== 3) return "";
+    const t = n.data, o = r.startOffset;
+    let s = o, e = o;
+    while (s > 0 && /[\p{L}\p{N}]/u.test(t[s - 1])) s--;
+    while (e < t.length && /[\p{L}\p{N}]/u.test(t[e])) e++;
+    return t.slice(s, e);
+  }
+  async function lookup() {
+    if (window.MGDictionary) return window.MGDictionary.open();
+    MG.toast("사전을 불러오지 못했습니다. 프로그램을 다시 열어 주세요.", "warn");
+  }
+
+  // ---------------------------------------------------------------- 열기
+  function openAt(x, y, target, keepSelection = false) {
+    MG.refreshProof?.();
+    const sel = window.getSelection();
+    let r = sel.rangeCount ? sel.getRangeAt(0) : null;
+    const caret = document.caretRangeFromPoint(x, y);
+    const obj = target?.closest?.("img, .mg-shape, .mg-chart");
+    if (obj && editor.contains(obj)) {
+      if (obj.tagName === "IMG") R()?.selectImage?.(obj); else window.MGObjects?.select(obj);
+    } else if (!keepSelection && caret && editor.contains(caret.startContainer) && (!r || r.collapsed || !r.isPointInRange(caret.startContainer, caret.startOffset))) {
+      // 고른 곳 밖을 누르면 커서를 그 자리로 옮긴다(한글처럼)
+      MG.selectRange(caret);
+      r = caret;
+    }
+    MG.rememberRange();
+    r = MG.activeRange() || r;
+    const hasSel = !!(r && !r.collapsed && r.toString().trim());
+    const issue = caret && (MG.proofIssues?.() || []).find(({ range }) => { try { return range.isPointInRange(caret.startContainer, caret.startOffset); } catch { return false; } });
+    const link = target?.closest?.("a[href]");
+    const table = (r && (r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement)?.closest?.("td,th")) || target?.closest?.("td,th");
+    open(build({ issue, link: link && editor.contains(link) ? link : null, table: table && editor.contains(table) ? table : null, obj: obj && editor.contains(obj) ? obj : null, hasSel }), x, y);
+  }
+  editor.addEventListener("contextmenu", (e) => {
+    if (e.defaultPrevented || e.target.closest?.("input, textarea")) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const selection = window.getSelection();
+    if (window.mungyeol?.platform === "android" && (e.pointerType === "touch" || e.sourceCapabilities?.firesTouchEvents) &&
+        selection.rangeCount && !selection.isCollapsed && selection.toString().trim() &&
+        !e.target.closest("img, .mg-shape, .mg-chart")) {
+      MG.rememberRange();
+      MG.placeSelbar();
+      return;
+    }
+    // 메뉴 키·Shift+F10으로 연 때는 커서 자리에 띄우고 첫 항목을 고른다
+    if (!e.clientX && !e.clientY) {
+      const rr = MG.activeRange();
+      const rect = rr && (rr.getClientRects()[0] || rr.getBoundingClientRect());
+      openAt(rect ? rect.left : 200, rect ? rect.bottom + 4 : 200, rr?.startContainer?.parentElement);
+      if (panels[0]) focusFirst(panels[0]);
+      return;
+    }
+    openAt(e.clientX, e.clientY, e.target);
+  }, true);
+
+  // ---------------------------------------------------------------- 단축키(한글과 같게)
+  document.addEventListener("keydown", (e) => {
+    if (!root.hidden || document.getElementById("sheet")?.open) return;
+    const inEd = editor.contains(e.target) || e.target === document.body;
+    if (!inEd) return;
+    let run = null;
+    if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
+      if (e.code === "KeyP") run = () => MG.printDoc();
+      else if (e.code === "KeyL") run = (a) => tool("edit", "charshape")?.run(a);
+      else if (e.code === "KeyT") run = (a) => tool("edit", "parashape")?.run(a);
+    } else if (e.key === "F12" && !e.ctrlKey && !e.altKey && !e.shiftKey) run = () => lookup();
+    if (!run) return;
+    e.preventDefault();
+    e.stopPropagation();
+    MG.rememberRange();
+    const rr = MG.activeRange();
+    const rect = rr ? (rr.getClientRects()[0] || rr.getBoundingClientRect()) : null;
+    Promise.resolve().then(() => run(anchorAt(rect ? rect.left : 200, rect ? rect.bottom : 200))).catch(MG.report);
+  }, true);
+
+  // 편집 탭 붙이기 메뉴에 '서식 맞춰 붙이기'를 더한다
+  document.addEventListener("mg:ready", () => {
+    if (window.mungyeol?.platform === "android") {
+      const group = document.querySelector("#selbar .selbar-actions");
+      group.insertAdjacentHTML("afterbegin", `<button type="button" data-selection-copy title="복사하기" aria-label="복사하기">${icon("copy")}</button>`);
+      group.insertAdjacentHTML("beforeend", `<button type="button" data-selection-more title="선택 메뉴 더 보기" aria-label="선택 메뉴 더 보기" aria-haspopup="menu">${icon("ellipsis")}</button>`);
+      const copy = group.querySelector("[data-selection-copy]");
+      const more = group.querySelector("[data-selection-more]");
+      for (const button of [copy, more]) button.addEventListener("pointerdown", event => event.preventDefault());
+      copy.addEventListener("click", () => window.MGClipboard.copySelection());
+      more.addEventListener("click", () => {
+        const range = MG.activeRange();
+        if (!range) return;
+        const bounds = more.getBoundingClientRect();
+        const target = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+        openAt(bounds.left, bounds.bottom + 4, target, true);
+      });
+    }
+    const t = tool("edit", "paste");
+    if (!t) return;
+    t.menu = (a) => MG.showMenu(a, [
+      { label: "붙이기", icon: "paste", key: "Ctrl+V", run: () => pasteFromClipboard("rich") },
+      { label: "서식 맞춰 붙이기", icon: "pastePlain", key: "Ctrl+Shift+V", run: () => pasteFromClipboard("match") },
+    ]);
+  });
+
+  window.MGContext = { open: openAt, close, pasteMatch, lookup };
+})();

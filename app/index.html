@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob: data: https://api.openai.com https://api.anthropic.com https://generativelanguage.googleapis.com https://api.x.ai https://krdict.korean.go.kr; media-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>문결</title>
+  <meta name="theme-color" content="#F5F5F7">
+  <meta name="application-name" content="문결">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="문결">
+  <meta name="description" content="한글 문서(HWPX·HWP)와 Word 문서를 브라우저에서 열고 고치는 문서 편집기">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="web-host.css">
+  <script src="bundled-fonts.js"></script>
+  <script src="vendor/pako_inflate.min.js"></script>
+  <script src="hangul.js"></script>
+  <script src="hwpx-shared.js"></script>
+  <script src="cloud-editor-shared.js"></script>
+  <script src="ai-collaboration.js"></script>
+  <script src="cloud-media.js"></script>
+  <script src="cloud-ai.js"></script>
+  <script src="cloud-setup.js"></script>
+  <script src="web-ai.js"></script>
+  <script src="web-host.js"></script>
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="readaloud.css">
+  <link rel="stylesheet" href="table-resize.css">
+  <link rel="stylesheet" href="table-keys.css">
+  <link rel="stylesheet" href="aiteam.css">
+  <link rel="stylesheet" href="ribbon.css">
+  <link rel="stylesheet" href="chart.css">
+  <link rel="stylesheet" href="print.css">
+  <link rel="stylesheet" href="notes.css">
+  <link rel="stylesheet" href="findreplace.css">
+  <link rel="stylesheet" href="formula.css">
+  <link rel="stylesheet" href="update-check.css">
+  <link rel="stylesheet" href="platform.css">
+  <link rel="stylesheet" href="rulers.css">
+  <link rel="stylesheet" href="aifill.css">
+  <link rel="stylesheet" href="ai-proofing.css">
+  <link rel="stylesheet" href="contextmenu.css">
+  <link rel="stylesheet" href="dictionary.css">
+  <link rel="stylesheet" href="equation.css">
+  <link rel="stylesheet" href="fonts.css">
+  <link rel="stylesheet" href="toc.css">
+  <link rel="stylesheet" href="peer-review.css">
+  <link rel="stylesheet" href="comments.css">
+  <script defer src="icons.js"></script>
+  <script defer src="proofing.js"></script>
+  <script defer src="character-map.js"></script>
+  <script defer src="docx-import.js"></script>
+  <script defer src="docx-writer.js"></script>
+  <script defer src="app.js"></script>
+  <script defer src="chatgpt-plan-setup.js"></script>
+  <script defer src="zoom-settings.js"></script>
+  <script defer src="auto-link.js"></script>
+  <script defer src="editor-text-ranges.js"></script>
+  <script defer src="ai-proofing.js"></script>
+  <script defer src="ai-formatting.js"></script>
+  <link rel="stylesheet" href="ai-formatting.css">
+  <script defer src="fonts.js"></script>
+  <script defer src="font-picker.js"></script>
+  <script defer src="clipboard.js"></script>
+  <script defer src="table-resize.js"></script>
+  <script defer src="rulers.js"></script>
+  <script defer src="ribbon.js"></script>
+  <script defer src="toc.js"></script>
+  <script defer src="peer-review.js"></script>
+  <script defer src="chart.js"></script>
+  <script defer src="aiinsert.js"></script>
+  <script defer src="aifill.js"></script>
+  <script defer src="review.js"></script>
+  <script defer src="colorpick.js"></script>
+  <script defer src="objects.js"></script>
+  <script defer src="readaloud.js"></script>
+  <script defer src="shapes.js"></script>
+  <script defer src="equation.js"></script>
+  <script defer src="formula.js"></script>
+  <script defer src="aipolicy.js"></script>
+  <script defer src="aiteam.js"></script>
+  <script defer src="rotate.js"></script>
+  <script defer src="overtype.js"></script>
+  <script defer src="autosave.js"></script>
+  <script defer src="changelog.js"></script>
+  <script defer src="whatsnew.js"></script>
+  <script defer src="findreplace.js"></script>
+  <script defer src="print.js"></script>
+  <script defer src="notes.js"></script>
+  <script defer src="comments.js"></script>
+  <script defer src="hwpfit.js"></script>
+  <script defer src="update-check.js"></script>
+  <script defer src="statusbar.js"></script>
+  <script defer src="contextmenu.js"></script>
+  <script defer src="shortcuts.js"></script>
+  <!-- 표 Tab·F5 셀 블록 글쇠: objects.js·table-resize.js 뒤, Ctrl+N 연속 키(shortcuts.js)보다 뒤에 둔다 -->
+  <script defer src="table-keys.js"></script>
+  <script defer src="dictionary.js"></script>
+  <!-- 맥에서만: 메뉴 막대 명령, ⌘·⌥ 표기, 입력 칸 ⌘Z -->
+  <script defer src="mac.js"></script>
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="toolbar" id="toolbar">
+      <div class="titlebar">
+        <div class="tb-left">
+          <button class="doc-menu" type="button" data-action="menu-file" aria-haspopup="menu" title="파일">
+            <img class="doc-app-icon" src="assets/app-icon.png" alt="">
+            <span class="doc-meta"><strong id="doc-title">제목 없는 문서</strong><small id="doc-state">편집되지 않음</small></span>
+            <span class="doc-chevron" data-icon="chevronDown"></span>
+          </button>
+        </div>
+        <div class="wco" aria-hidden="true"></div>
+      </div>
+      <div class="toolbar-controls">
+        <nav class="tabs" id="tabs" role="tablist" aria-label="도구 탭"><span class="tab-thumb"></span></nav>
+        <div class="tb-right">
+          <button class="tb" type="button" data-action="find" title="찾기 (Ctrl+F)"><span data-icon="search"></span><span class="tb-label">찾기</span></button>
+          <button class="tb" type="button" data-action="menu-export" aria-haspopup="menu" title="내보내기"><span data-icon="share"></span><span class="tb-label">내보내기</span></button>
+          <span class="tb-sep"></span>
+          <button class="tb" type="button" data-action="panel-format" data-toggle="format" title="서식"><span data-icon="brush"></span><span class="tb-label">서식</span></button>
+          <button class="tb" type="button" data-action="panel-document" data-toggle="document" title="문서"><span data-icon="doc"></span><span class="tb-label">문서</span></button>
+          <button class="tb tb-ai" type="button" data-action="panel-ai" data-toggle="ai" title="AI 도우미"><span data-icon="sparkles"></span><span class="tb-label">AI</span></button>
+        </div>
+      </div>
+    </header>
+
+    <section class="ribbon" id="ribbon" role="tabpanel" aria-label="도구"></section>
+    <div class="fmtbar" id="fmtbar" role="toolbar" aria-label="서식"></div>
+
+    <div class="findbar" id="findbar" hidden>
+      <div class="find-row">
+        <label class="search-field"><span data-icon="search"></span><input id="find-input" type="search" placeholder="문서에서 찾기" spellcheck="false" autocomplete="off"><output id="find-count"></output></label>
+        <div class="seg-mini"><button type="button" data-action="find-prev" title="이전 (Shift+Enter)"><span data-icon="chevronUp"></span></button><button type="button" data-action="find-next" title="다음 (Enter)"><span data-icon="chevronDown"></span></button></div>
+        <button class="link-button" type="button" data-action="find-toggle-replace" id="find-replace-toggle">바꾸기</button>
+        <button class="pill" type="button" data-action="find-close">완료</button>
+      </div>
+      <div class="find-row replace-row" id="replace-row" hidden>
+        <label class="search-field"><span data-icon="swap"></span><input id="replace-input" type="text" placeholder="바꿀 글" spellcheck="false" autocomplete="off"></label>
+        <button class="pill" type="button" data-action="replace-one">바꾸기</button>
+        <button class="pill" type="button" data-action="replace-all">모두 바꾸기</button>
+      </div>
+    </div>
+
+    <main class="workspace" id="workspace">
+      <aside class="sidebar" id="sidebar" aria-label="문서 개요">
+        <div class="side-head"><span>개요</span></div>
+        <nav class="outline" id="outline"></nav>
+        <div class="side-empty" id="outline-empty">제목 스타일을 쓰면<br>여기에 문서 뼈대가 보여요.</div>
+      </aside>
+
+      <section class="canvas" id="canvas">
+        <div class="paper-wrap" id="paper-wrap">
+          <article class="paper" id="paper" aria-label="문서">
+            <div class="page-sheets" id="page-sheets" aria-hidden="true"></div>
+            <div class="page-header" id="page-header"></div>
+            <div class="editor" id="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="문서 본문" spellcheck="false"></div>
+            <div class="page-footer" id="page-footer"></div>
+            <div class="page-guides" id="page-guides" aria-hidden="true"></div>
+            <div class="page-watermark" id="page-watermark" aria-hidden="true" hidden></div>
+          </article>
+        </div>
+      </section>
+      <div class="rulers" id="rulers" hidden>
+        <button type="button" id="ruler-reset" class="ruler-unit" title="쪽 여백과 현재 문단의 눈금자 초기화" aria-label="눈금자 초기화" disabled><span data-icon="refresh" aria-hidden="true"></span><small aria-hidden="true">cm</small></button>
+        <div class="ruler-rail ruler-horizontal" id="ruler" role="group" aria-label="가로 눈금자"></div>
+        <div class="ruler-rail ruler-vertical" id="ruler-vertical" role="group" aria-label="세로 눈금자"></div>
+        <div class="ruler-drag-guide" aria-hidden="true" hidden></div>
+        <output class="ruler-reading" aria-live="polite" hidden></output>
+      </div>
+
+      <aside class="inspector" id="inspector" aria-label="속성">
+        <button class="insp-mobile-close" type="button" data-action="panel-close" title="패널 닫기" aria-label="패널 닫기"><span data-icon="close"></span></button>
+        <div class="seg seg-wide" id="insp-seg" role="tablist">
+          <span class="seg-thumb"></span>
+          <button type="button" role="tab" data-page="format">서식</button>
+          <button type="button" role="tab" data-page="document">문서</button>
+          <button type="button" role="tab" data-page="ai"><span data-icon="sparkles"></span>AI</button>
+        </div>
+
+        <div class="insp-page" data-page="format" id="page-format">
+          <button class="style-picker" type="button" data-action="menu-style" aria-haspopup="menu"><span class="style-name" id="style-name">본문</span><span data-icon="chevronDown"></span></button>
+
+          <section class="insp-section">
+            <h3>글꼴</h3>
+            <div class="field-row">
+              <select id="font-family" aria-hidden="true" tabindex="-1" hidden></select>
+              <div class="select font-picker-trigger grow" data-font-picker="font-family"></div>
+            </div>
+            <div class="field-row">
+              <div class="stepper" aria-label="글자 크기"><button type="button" data-action="size-down" title="작게"><span data-icon="minus"></span></button><input id="font-size" type="number" min="6" max="96" step="0.5" value="11" aria-label="글자 크기"><span class="unit">pt</span><button type="button" data-action="size-up" title="크게"><span data-icon="plus"></span></button></div>
+              <div class="seg-mini fmt" role="group" aria-label="글자 꾸밈">
+                <button type="button" data-action="bold" title="굵게 (Ctrl+B)"><b>B</b></button>
+                <button type="button" data-action="italic" title="기울임 (Ctrl+I)"><i>I</i></button>
+                <button type="button" data-action="underline" title="밑줄 (Ctrl+U)"><u>U</u></button>
+                <button type="button" data-action="strike" title="취소선"><s>S</s></button>
+              </div>
+            </div>
+            <div class="field-row colors">
+              <span class="field-label">글자 색</span>
+              <div class="swatches" id="text-colors"></div>
+            </div>
+            <div class="field-row colors">
+              <span class="field-label">형광펜</span>
+              <div class="swatches" id="mark-colors"></div>
+            </div>
+          </section>
+
+          <section class="insp-section">
+            <h3>정렬과 간격</h3>
+            <div class="field-row">
+              <div class="seg-mini grow" role="group" aria-label="정렬">
+                <button type="button" data-action="align-left" title="왼쪽 정렬"><span data-icon="alignLeft"></span></button>
+                <button type="button" data-action="align-center" title="가운데 정렬"><span data-icon="alignCenter"></span></button>
+                <button type="button" data-action="align-right" title="오른쪽 정렬"><span data-icon="alignRight"></span></button>
+                <button type="button" data-action="align-justify" title="양쪽 정렬"><span data-icon="alignJustify"></span></button>
+              </div>
+              <div class="seg-mini" role="group" aria-label="들여쓰기">
+                <button type="button" data-action="outdent" title="내어쓰기"><span data-icon="outdent"></span></button>
+                <button type="button" data-action="indent" title="들여쓰기"><span data-icon="indent"></span></button>
+              </div>
+            </div>
+            <div class="field-row">
+              <span class="field-label with-icon"><span data-icon="lineSpacing"></span>줄 간격</span>
+              <select id="line-height" class="select">
+                <option value="1.3">1.3</option><option value="1.5">1.5</option><option value="1.7" selected>1.7</option><option value="2">2.0</option><option value="2.4">2.4</option>
+              </select>
+            </div>
+          </section>
+
+          <section class="insp-section">
+            <h3>목록</h3>
+            <div class="seg-mini grow" role="group" aria-label="목록">
+              <button type="button" data-action="list-none" title="목록 없음">없음</button>
+              <button type="button" data-action="unordered" title="글머리표"><span data-icon="listBullet"></span></button>
+              <button type="button" data-action="ordered" title="번호 목록"><span data-icon="listNumber"></span></button>
+            </div>
+          </section>
+
+          <section class="insp-section">
+            <h3>넣기</h3>
+            <div class="group">
+              <button type="button" class="row" data-action="link"><span class="row-icon" data-icon="link"></span><span class="row-title">링크</span><span class="row-key">Ctrl+K</span></button>
+              <button type="button" class="row" data-action="symbol"><span class="row-icon" data-icon="symbol"></span><span class="row-title">문자표</span><span class="row-key">Ctrl+F10</span></button>
+              <button type="button" class="row" data-action="formula"><span class="row-icon" data-icon="textSize"></span><span class="row-title">수식</span></button>
+              <button type="button" class="row" data-action="page-break"><span class="row-icon" data-icon="pageBreak"></span><span class="row-title">쪽 나누기</span><span class="row-key">Ctrl+Enter</span></button>
+            </div>
+          </section>
+        </div>
+
+        <div class="insp-page" data-page="document" id="page-document">
+          <section class="insp-section">
+            <h3>용지</h3>
+            <div class="paper-cards">
+              <button type="button" class="paper-card" data-action="portrait"><span class="pc-sheet portrait"></span><span>세로</span></button>
+              <button type="button" class="paper-card" data-action="landscape"><span class="pc-sheet landscape"></span><span>가로</span></button>
+            </div>
+            <p class="hint">A4 · 210 × 297 mm</p>
+          </section>
+
+          <section class="insp-section">
+            <h3>여백</h3>
+            <div class="margin-presets" id="margin-presets"></div>
+            <div class="group margins" id="margin-fields"></div>
+          </section>
+
+          <section class="insp-section">
+            <h3>단</h3>
+            <div class="seg-mini grow" role="group" aria-label="단">
+              <button type="button" data-columns="1">1단</button><button type="button" data-columns="2">2단</button><button type="button" data-columns="3">3단</button>
+            </div>
+          </section>
+
+          <section class="insp-section">
+            <h3>머리말과 꼬리말</h3>
+            <div class="group">
+              <label class="row input-row"><span class="row-title">머리말</span><input id="header-text" type="text" maxlength="250" placeholder="없음"></label>
+              <label class="row input-row"><span class="row-title">꼬리말</span><input id="footer-text" type="text" maxlength="250" placeholder="없음"></label>
+              <label class="row"><span class="row-title">쪽 번호</span><span class="switch"><input type="checkbox" id="page-numbers"><span></span></span></label>
+            </div>
+          </section>
+
+          <section class="insp-section">
+            <h3>교정과 점검</h3>
+            <div class="group">
+              <label class="row"><span class="row-icon" data-icon="proof"></span><span class="row-title">자동 교정 밑줄</span><span class="switch"><input type="checkbox" id="proof-toggle" checked><span></span></span></label>
+              <button type="button" class="row" data-action="proof"><span class="row-icon" data-icon="check"></span><span class="row-title">교정 제안 모아 보기</span><span class="row-value" id="proof-total">0</span><span class="row-chevron" data-icon="chevronRight"></span></button>
+              <button type="button" class="row" data-action="privacy"><span class="row-icon" data-icon="shield"></span><span class="row-title">개인 정보 찾기</span><span class="row-chevron" data-icon="chevronRight"></span></button>
+              <button type="button" class="row" data-action="comments"><span class="row-icon" data-icon="note"></span><span class="row-title">메모와 각주</span><span class="row-value" id="note-total">0</span><span class="row-chevron" data-icon="chevronRight"></span></button>
+            </div>
+          </section>
+
+          <section class="insp-section">
+            <h3>문서 정보</h3>
+            <div class="stats" id="stats"></div>
+          </section>
+        </div>
+
+        <div class="insp-page ai-page" data-page="ai" id="page-ai">
+          <div class="ai-head">
+            <button type="button" class="ai-who" id="ai-who" data-action="ai-settings"></button>
+            <button type="button" class="icon-btn" id="ai-new" data-action="ai-new" title="새 대화" hidden><span data-icon="newDoc"></span></button>
+          </div>
+          <div class="ai-scroll" id="ai-scroll">
+            <div class="ai-home" id="ai-home"></div>
+            <div class="ai-thread" id="ai-thread" aria-live="polite"></div>
+          </div>
+          <div class="composer-wrap">
+            <div class="seg seg-small" id="scope-seg" role="radiogroup" aria-label="AI에 보낼 글">
+              <span class="seg-thumb"></span>
+              <button type="button" data-scope="selection">고른 부분</button>
+              <button type="button" data-scope="document">문서 전체</button>
+              <button type="button" data-scope="none">글 없이</button>
+            </div>
+            <form class="composer" id="composer">
+              <textarea id="prompt" rows="1" placeholder="AI에게 부탁하기" aria-label="AI에게 부탁하기"></textarea>
+              <div class="composer-bar">
+                <button type="button" class="composer-tool" data-action="menu-ai-actions" title="빠른 작업"><span data-icon="wand"></span></button>
+                <small class="scope-note" id="scope-note"></small>
+                <button type="submit" class="send" id="send" title="보내기 (Enter)"><span data-icon="arrowUp"></span></button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <footer class="statusbar">
+      <div class="sb-left">
+        <span id="sb-pages" title="현재 쪽 / 전체 쪽"></span>
+        <span class="sb-position"><span id="sb-column" title="현재 단"></span><span id="sb-line" title="쪽과 단에서의 줄 위치" hidden></span><span id="sb-cell" title="현재 줄의 문자 위치 (공백 포함)" hidden></span></span>
+        <span id="sb-count" title="공백을 제외한 본문 글자 수"></span>
+        <span id="sb-input" class="sb-extra"></span><span id="sb-section" class="sb-extra" title="현재 구역 / 전체 구역" hidden></span>
+        <button type="button" class="sb-mode" id="sb-mode" title="삽입/수정 바꾸기 (Insert)">삽입</button>
+      </div>
+      <button type="button" class="sb-proof" id="sb-proof" data-action="proof" aria-label="맞춤법 검사" title="맞춤법 검사"><span data-icon="proof"></span><span id="sb-proof-text">맞춤법</span></button>
+      <div class="sb-right">
+        <div class="sb-view" id="sb-view" role="group" aria-label="쪽 보기" hidden>
+          <button type="button" class="sb-btn" data-sb-view="single" aria-pressed="true" aria-label="한 쪽 보기" title="한 쪽 보기"><span data-icon="portrait"></span></button>
+          <button type="button" class="sb-btn" data-sb-view="spread" aria-pressed="false" aria-label="두 쪽 보기" title="두 쪽 보기"><span data-icon="spreadPages"></span></button>
+        </div>
+        <button type="button" class="sb-btn sb-fit" data-action="zoom-fit-width" aria-label="폭에 맞추기" title="폭에 맞추기"><span data-icon="fit"></span></button>
+        <button type="button" class="sb-btn sb-step" data-action="zoom-out" aria-label="축소" title="축소"><span data-icon="minus"></span></button>
+        <input type="range" id="zoom" min="10" max="500" step="1" value="100" aria-label="확대 비율" aria-valuetext="100%">
+        <button type="button" class="sb-btn sb-step" data-action="zoom-in" aria-label="확대" title="확대"><span data-icon="plus"></span></button>
+        <button type="button" class="sb-zoom" id="sb-zoom" data-action="menu-zoom" aria-haspopup="dialog" aria-label="확대/축소 설정, 현재 100%" title="확대/축소 설정">100%</button>
+      </div>
+    </footer>
+  </div>
+
+  <div class="selbar" id="selbar" hidden role="toolbar" aria-label="고른 글 도구"></div>
+  <div class="popover" id="popover" hidden></div>
+  <dialog class="sheet" id="sheet"><form id="sheet-form" novalidate></form></dialog>
+  <div class="toast" id="toast" role="status" popover="manual"></div>
+  <input type="file" id="image-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+</body>
+</html>
