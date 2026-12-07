@@ -7,7 +7,7 @@
   if (window.mungyeol) return;
   document.documentElement.classList.add("mg-web");
 
-  const VERSION = "2.6.25";
+  const VERSION = "2.6.26";
   const MAX_BYTES = 16 * 1024 * 1024;
   const UNPACK_LIMIT = 24 * 1024 * 1024;
   const OPENABLE = ["hwpx", "hwp", "docx", "txt", "md", "mgy", "fwp", "html", "htm"];

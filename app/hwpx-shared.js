@@ -2188,7 +2188,10 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
     html += openMemos();
     if (activeLink != null) html += `<a href="${esc(activeHref)}">`;
     const controls = new Map();
-    const latinWords = text => ps.latinBreak && ps.latinBreak !== "KEEP_WORD" ? text : text.split(/(<[^>]*>)/).map(part => part.startsWith("<") ? part : part.replace(/[\x21-\x7e]+/g, word => word === "&emsp;" ? word : `<span class="hwp-word">${word}</span>`)).join("");
+    // 영문·숫자가 든 덩어리만 낱말 상자로 묶는다. 구두점뿐인 덩어리와 영문 앞에 붙은 줄 머리 금칙 문자(. , ! ? ) 따위)는 상자 밖에 두어,
+    // 줄 끝에서 마침표·닫는 따옴표·괄호가 앞 글자와 함께 다음 줄로 넘어가게 한다(한글의 금칙 처리). 영문 뒤에 붙는 전각·곡선 닫는 부호는 상자 안에 둔다.
+    const latinWord = word => word === "&emsp;" || !/[A-Za-z0-9]/.test(word.replace(/&(?:quot|amp|lt|gt|#39);/g, "")) ? word : word.replace(/^([.,!?:;)\]}%]*)([^]+)$/, (_, head, rest) => `${head}<span class="hwp-word">${rest}</span>`);
+    const latinWords = text => ps.latinBreak && ps.latinBreak !== "KEEP_WORD" ? text : text.split(/(<[^>]*>)/).map(part => part.startsWith("<") ? part : part.replace(/[\x21-\x7e]+[\u2019\u201d\u2026\u00b7\u3001\u3002\u3009\u300b\u300d\u300f\u3011\uff01\uff09\uff0c\uff0e\uff1a\uff1b\uff1f\uff3d\uff5d]*/g, latinWord)).join("");
     for (const control of p.controls || []) {
       if (!controls.has(control.pos)) controls.set(control.pos, []);
       controls.get(control.pos).push(control);

@@ -241,6 +241,9 @@
   function sanitize(html) {
     const parsed = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
     window.MGLinks?.normalizeBookmarks(parsed);
+    // 예전 문결이 구두점만 낱말 상자(.hwp-word)로 감싸 저장한 문서: 상자를 풀어 줄 끝에서 마침표만 홀로 넘어가지 않게 한다. 맨 앞 공백 상자처럼 style이 있는 것은 그대로 둔다
+    for (const box of parsed.body.querySelectorAll("span.hwp-word:not([style])")) if (!box.children.length && /^[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]+$/.test(box.textContent)) box.replaceWith(box.textContent);
+    parsed.body.normalize();
     // 차트(chart.js): 들어온 그림(SVG)은 버리고 data-chart 자료만 검사해 다시 그린다
     const charts = [];
     for (const f of parsed.body.querySelectorAll("figure.mg-chart,img[data-mg-chart]")) {
