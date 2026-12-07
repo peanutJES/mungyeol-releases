@@ -22,8 +22,8 @@
     permission: `${system}에서 문결의 앱 설치를 허용하면 계속할 수 있어요.`,
     installer: `${system} 설치를 완료하지 못했어요. 다시 시도해 주세요.`,
     network: "설치 파일을 내려받지 못했어요. 인터넷 연결을 확인해 주세요.",
-    notarization: "이 판에 Apple 공증을 받은 설치 파일이 없어요.",
-    "install-location": "현재 문결을 교체할 수 없고, macOS 설치 프로그램도 이번 배포에 포함되어 있지 않아요.",
+    unpublished: "이 판의 macOS 설치 파일이 아직 올라오지 않았어요. 잠시 뒤에 다시 확인해 주세요.",
+    "install-location": "현재 문결을 교체할 수 없어요. 문결이 응용 프로그램 폴더 안에 있고 그 폴더에 쓸 수 있는지 확인해 주세요.",
   };
 
   let ui;
