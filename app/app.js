@@ -2558,7 +2558,15 @@
 
   // ---------------------------------------------------------------- 고른 글 막대
   function renderSelbar() {
+    // 2.6.29: 고른 글의 글꼴·크기도 이 막대에서 바로 바꾼다(글꼴 고르기 창은 서식 줄과 같은 것을 쓴다)
     selbar.innerHTML = `
+      <span class="selbar-group selbar-type" role="group" aria-label="글꼴과 글자 크기">
+      <div class="selbar-font font-picker-trigger" data-font-picker="font-family"></div>
+      <span class="selbar-size" title="글자 크기(pt)">
+      <button type="button" data-action="size-down" title="글자 작게" aria-label="글자 작게">${icon("minus")}</button>
+      <input id="selbar-size" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="글자 크기(pt)" value="10">
+      <button type="button" data-action="size-up" title="글자 크게" aria-label="글자 크게">${icon("plus")}</button>
+      </span></span>
       <span class="selbar-group" role="group" aria-label="글자 서식">
       <button type="button" data-action="bold" title="굵게 (${shortcutLabel("Ctrl+B")})" aria-label="굵게" aria-pressed="false">${icon("bold")}</button>
       <button type="button" data-action="italic" title="기울임 (${shortcutLabel("Ctrl+I")})" aria-label="기울임" aria-pressed="false">${icon("italic")}</button>
@@ -2588,8 +2596,44 @@
   window.addEventListener("keyup", (e) => { if (e.key === "Shift" && selShiftDown) { selShiftDown = false; clearTimeout(selbarTimer); selbarTimer = setTimeout(placeSelbar, 60); } }, true);
   window.addEventListener("blur", () => { selPointerDown = false; selShiftDown = false; });
   const selbarOff = () => { try { return JSON.parse(localStorage.getItem("mg.prefs") || "{}").selbar === false; } catch { return false; } };
+  // 크기 칸: 칸을 누르는 순간의 선택을 기억해 두고, 값을 바꾸면 그 선택에 적용한 뒤 본문으로 돌아간다
+  const selbarSize = () => $("selbar-size");
+  function selbarSizeReflect(range, force = false) {
+    const input = selbarSize();
+    if (!input || (!force && document.activeElement === input)) return;
+    const el = range && formatElement(range);
+    if (el?.isConnected) input.value = String(Math.round(parseFloat(getComputedStyle(el).fontSize) * 0.75 * 2) / 2);
+  }
+  function selbarSizeApply() {
+    const input = selbarSize();
+    if (!input) return;
+    const v = Number(String(input.value).replace(",", ".").replace(/[^\d.]/g, ""));
+    if (!v) { input.value = ""; selbarSizeReflect(ui.lastRange); return; }
+    setFontSize(v);
+    reflectFormat();
+  }
+  selbar.addEventListener("pointerdown", (e) => { if (e.target.closest(".selbar-size input")) rememberRange(); });
+  // 값은 Enter로 적용한다(↑↓는 1pt씩). 치다가 다른 곳을 누르면 적용하지 않고 원래 크기로 되돌려 보인다
+  selbar.addEventListener("keydown", (e) => {
+    if (e.target.id !== "selbar-size" || e.isComposing) return;
+    if (e.key === "Enter") { e.preventDefault(); selbarSizeApply(); placeSelbar(); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); restoreRange(); placeSelbar(); }
+    else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      stepFontSize(e.key === "ArrowUp" ? 1 : -1);
+      reflectFormat();
+      selbarSizeReflect(ui.lastRange, true);
+      e.target.focus({ preventScroll: true });
+      e.target.select();
+    }
+  });
+  selbar.addEventListener("click", (e) => { if (e.target.closest('[data-action="size-up"],[data-action="size-down"]')) setTimeout(() => selbarSizeReflect(ui.lastRange, true), 30); });
+  // 막대 밖(도구 줄 등)으로 초점이 나가면 막대를 다시 맞춘다
+  selbar.addEventListener("focusout", (e) => { if (!selbar.contains(e.relatedTarget)) { clearTimeout(selbarTimer); selbarTimer = setTimeout(placeSelbar, 60); } });
   function placeSelbar() {
     if (selbarOff()) { hideSelbar(); return; }
+    // 막대 안의 글꼴·크기 칸에 글을 치는 동안에는 선택이 그 칸으로 옮겨 가도 막대를 그대로 둔다
+    if (!selbar.hidden && selbar.contains(document.activeElement) && document.activeElement !== document.body) return;
     if (selbar.hidden && (selPointerDown || selShiftDown)) return;
     const r = activeRange();
     if (!r || r.collapsed || sheet.open || !r.toString().trim() || window.MGObjects?.selected) { hideSelbar(); return; }
@@ -2603,6 +2647,9 @@
     const availableWidth = Math.max(0, Math.min(c.right, innerWidth) - Math.max(0, c.left) - 16);
     selbar.style.maxWidth = `${availableWidth}px`;
     selbar.classList.toggle("two-rows", availableWidth < 404);
+    // 좁은 창(휴대폰 등)에서는 글꼴·크기 칸을 빼고, 위 도구 줄의 글꼴·크기를 쓴다
+    selbar.classList.toggle("no-type", availableWidth < 640);
+    if (!selbar.classList.contains("no-type")) { window.MGFontPicker?.refresh(); selbarSizeReflect(r); }
     reflectMark();
     for (const [cmd, act] of [["bold", "bold"], ["italic", "italic"], ["underline", "underline"], ["strikeThrough", "strike"]]) selbar.querySelector(`[data-action="${act}"]`)?.setAttribute("aria-pressed", document.queryCommandState(cmd));
     const w = selbar.offsetWidth, h = selbar.offsetHeight;

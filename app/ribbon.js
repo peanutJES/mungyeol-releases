@@ -651,6 +651,15 @@
       },
     });
   }
+  // 2.6.29: 작은 도구창을 오른쪽 클릭하면 그 자리에서 바로 끌 수 있다(다시 켜는 곳은 환경 설정)
+  $("selbar").addEventListener("contextmenu", (e) => {
+    if (e.target.closest("input")) return;
+    e.preventDefault();
+    MG.showMenu(e.target.closest("button") || $("selbar"), [
+      { label: "작은 도구창 끄기", icon: "eyeOff", run: () => { prefs.selbar = false; savePrefs(); MG.hideSelbar(); MG.toast("작은 도구창을 껐어요. 환경 설정에서 다시 켤 수 있어요."); } },
+      { label: "환경 설정…", icon: "gear", run: prefsDialog },
+    ]);
+  });
   let autosaveTimer = 0;
   function applyPrefs() {
     document.body.classList.toggle("no-labels", !prefs.labels);

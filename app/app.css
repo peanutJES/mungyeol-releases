@@ -797,6 +797,18 @@ input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
 .selbar .sep { width: 0.5px; height: 20px; margin: 0 4px; background: var(--line-strong); }
 .selbar .ai-btn { color: var(--accent); padding: 0 12px 0 10px; }
 .selbar .ai-btn:hover { background: var(--accent-soft); }
+/* 2.6.29: 고른 글의 글꼴·크기 칸. 좁은 창에서는 빠진다(no-type) */
+.selbar-type { flex-wrap: nowrap; gap: 4px; padding-inline: 2px 6px; margin-inline-end: 3px; border-inline-end: 1px solid var(--line-strong); }
+.selbar.no-type .selbar-type { display: none; }
+.selbar .selbar-font { display: flex; align-items: stretch; width: 132px; height: 30px; border-radius: 15px; background: var(--fill); font-size: 12.5px; font-weight: 500; overflow: hidden; }
+.selbar .selbar-font .font-picker-query { padding-left: 12px; font-size: 12.5px; }
+.selbar .selbar-font > button { width: 26px; min-width: 26px; height: 30px; padding: 0; border-radius: 0 15px 15px 0; }
+.selbar .selbar-font > button:active { transform: none; }
+.selbar-size { display: inline-flex; align-items: center; height: 30px; border-radius: 15px; background: var(--fill); }
+.selbar .selbar-size button { width: 26px; min-width: 26px; height: 30px; padding: 0; border-radius: 15px; color: var(--text-2); }
+.selbar .selbar-size button .ic { width: 12px; height: 12px; }
+.selbar-size input { width: 32px; height: 30px; padding: 0; border: 0; outline: 0; background: transparent; color: var(--text); text-align: center; font: inherit; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.selbar .selbar-font:focus-within, .selbar-size:focus-within { box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent) 25%, transparent), 0 0 0 0.5px var(--accent); }
 
 .popover {
   min-width: 210px; max-width: 340px; max-height: min(70vh, 560px); overflow: auto; padding: 6px; border-radius: 14px;
