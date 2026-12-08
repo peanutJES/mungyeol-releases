@@ -75,7 +75,7 @@
 
   // ---------------------------------------------------------------- 그리기(SVG 글로)
   const INK = "#1d1d1f", SUB = "#6e6e73", GRID = "#e8e8ed", AXIS = "#c7c7cc";
-  const FONT = "'MG Sans','Apple SD Gothic Neo','AppleSDGothicNeoM00','Malgun Gothic',sans-serif";
+  const FONT = "'MG Sans','MG Sans Win','Apple SD Gothic Neo','AppleSDGothicNeoM00','Malgun Gothic',sans-serif";
   const chartFont = family => family ? `"${family.replace(/["\\]/g, "\\$&")}",${FONT}` : FONT;
   const r1 = (v) => Math.round(v * 10) / 10;
   // 글자 폭 어림(한글은 글자 크기만큼, 숫자·로마자는 그 절반 남짓)

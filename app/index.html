@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob: data: https://api.openai.com https://api.anthropic.com https://generativelanguage.googleapis.com https://api.x.ai https://krdict.korean.go.kr; media-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob: data: https://api.openai.com https://api.anthropic.com https://generativelanguage.googleapis.com https://api.x.ai https://krdict.korean.go.kr https://huggingface.co https://*.hf.co https://cdn.jsdelivr.net; media-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <title>문결</title>
   <meta name="theme-color" content="#F5F5F7">
@@ -21,6 +21,7 @@
   <script src="hwpx-shared.js"></script>
   <script src="cloud-editor-shared.js"></script>
   <script src="ai-collaboration.js"></script>
+  <script src="free-voice.js"></script>
   <script src="cloud-media.js"></script>
   <script src="cloud-ai.js"></script>
   <script src="cloud-setup.js"></script>

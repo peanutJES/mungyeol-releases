@@ -132,6 +132,7 @@
         if (variant || !entry.variants.length) apply(entry, variant);
         else select(i);
       };
+      row.onmousemove = (e) => { if ((e.movementX || e.movementY) && session && session.index !== i) select(i); }; // 목록이 커서 밑에 열릴 때 생기는 가짜 이벤트로는 강조를 옮기지 않는다
       row.ondblclick = () => apply(entry, preferredWeight(entry));
       fragment.append(row);
     }

@@ -18,11 +18,20 @@
     if (html === lastHTML) return;
     lastHTML = html;
     const r = await bridge.write({ id, title: MG.doc.title, path: MG.doc.path || null, sourcePath: MG.doc.sourcePath || null, chartCopyReason: MG.doc.chartCopyReason || null, html, settings: MG.doc.settings, reason }).catch(() => null);
-    if (r?.ok) { has = true; flash(); }
+    if (r?.ok) has = true;
+    // 원본에도 저장(설정에서 끌 수 있음): 한 번 저장했거나 연 .hwpx·.mgy 문서만, 저장 창 없이
+    const toOriginal = original() && MG.doc.path && /\.(hwpx|mgy)$/i.test(MG.doc.path) && !MG.doc.settings.readOnly && !MG.doc.chartCopyReason && !document.getElementById("sheet")?.open;
+    if (toOriginal) {
+      MG.ui.quietSave = true;
+      try { await MG.saveDoc(); flash(/\.hwpx$/i.test(MG.doc.path) ? "한글 문서(HWPX)로 자동 저장했어요" : "문결 문서로 자동 저장했어요"); }
+      catch { if (r?.ok) flash("자동 저장 사본을 보관했어요(원본 저장은 실패)"); }
+      finally { MG.ui.quietSave = false; }
+    } else if (r?.ok) flash(MG.doc.path ? "자동 저장 사본을 보관했어요" : "자동 저장 사본을 보관했어요 · 한 번 저장하면 원본에도 자동 저장돼요");
   }
+  const original = () => { try { return JSON.parse(localStorage.getItem("mg.prefs") || "{}").autosaveOriginal !== false; } catch { return true; } };
   async function clear() { if (!has) return; has = false; lastHTML = ""; await bridge.clear(id).catch(() => {}); }
   // 상태 막대에 잠깐 '자동 저장됨'
-  function flash() {
+  function flash(label = "자동 저장") {
     const el = document.getElementById("sb-autosave") || (() => {
       const s = document.createElement("span");
       s.id = "sb-autosave"; s.className = "sb-autosave";
@@ -30,7 +39,8 @@
       return s;
     })();
     const t = new Date();
-    el.textContent = `자동 저장 ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+    el.textContent = `✓ ${label} · ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+    el.title = el.textContent;
     el.classList.remove("show"); void el.offsetWidth; el.classList.add("show");
   }
   function schedule() {

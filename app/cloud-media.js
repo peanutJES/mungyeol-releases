@@ -10,7 +10,12 @@ window.createMungyeolCloudMedia = function createMungyeolCloudMedia(call, reques
   const speechInFlight = new Set();
   const error = (message, code = "media") => Object.assign(new Error(message), { code });
   const failed = e => ({ ok: false, code: e.code || "media", error: e.message || "AI 응답을 읽지 못했어요." });
-  let catalogPromise, serial = 0;
+  let catalogPromise, serial = 0, installListener = null;
+  // 무료 AI 목소리(Supertonic, free-voice.js): 키·요금 없이 이 기기 안에서 읽는다
+  const free = window.createMungyeolFreeVoice ? window.createMungyeolFreeVoice(window.MGFreeVoiceOptions || {}) : null;
+  const freeEngine = () => ({ label: "무료 AI 목소리", ready: free.ready(), installable: true, sizeMB: free.SIZE_MB, size: `약 ${free.SIZE_MB}MB`,
+    models: [{ id: "supertonic-3", label: "Supertonic 3 · 오픈소스(무료)" }], voices: free.VOICES,
+    note: `Supertone이 공개한 오픈소스 목소리 모델(Supertonic 3)이에요. 요금·API 키 없이 이 기기 안에서 읽어요. 처음 한 번만 모델(약 ${free.SIZE_MB}MB)을 받아요.` });
 
   function catalog() {
     if (!catalogPromise) catalogPromise = call("cloudAiMediaCatalog", {}).then(value => {
@@ -81,10 +86,12 @@ window.createMungyeolCloudMedia = function createMungyeolCloudMedia(call, reques
 
   async function speechSettings() {
     try {
-      const [models, configured] = await Promise.all([catalog(), status()]);
       const engines = { device: { label: "기기 목소리", ready: true, models: [], voices: [] } };
+      if (free) engines.supertonic = freeEngine();
+      let models = { speech: {} }, configured = { providers: [] };
+      try { [models, configured] = await Promise.all([catalog(), status()]); } catch (e) { if (!free) throw e; }
       for (const [id, meta] of Object.entries(choices)) {
-        const source = models.speech[id];
+        const source = models.speech?.[id];
         if (!source) continue;
         engines[id] = { label: meta.label, priceUrl: meta.priceUrl,
           ready: configured.providers.some(p => p.id === id && p.hasKey),
@@ -106,7 +113,10 @@ window.createMungyeolCloudMedia = function createMungyeolCloudMedia(call, reques
       const e = settings.engines?.[opts.engine];
       if (!e?.ready) throw error("먼저 이 AI를 연결해 주세요.", "setup");
       const saved = { engine: opts.engine };
-      if (opts.engine !== "device") {
+      if (opts.engine === "supertonic") {
+        if (!e.voices.some(v => v.id === opts.voice)) throw error("목소리를 선택해 주세요.", "invalid_model");
+        Object.assign(saved, { model: "supertonic-3", voice: opts.voice });
+      } else if (opts.engine !== "device") {
         if (!e.models.some(m => m.id === opts.model) || !e.voices.some(v => v.id === opts.voice)) {
           throw error("지원하는 모델과 목소리를 선택해 주세요.", "invalid_model");
         }
@@ -122,6 +132,12 @@ window.createMungyeolCloudMedia = function createMungyeolCloudMedia(call, reques
     try {
       const saved = storedSpeech();
       const engine = opts.engine ?? saved.engine;
+      if (engine === "supertonic" && free) {
+        if (typeof text !== "string" || !text.trim() || text.length > 4000) throw error("읽을 글을 4,000자 이내로 골라 주세요.", "request_limit");
+        if (!free.ready()) throw error("무료 AI 목소리 모델을 먼저 받아 주세요(목소리 고르기 → 무료 AI 목소리).", "setup");
+        const r = await free.synthesize(text, { voice: opts.voice ?? (saved.engine === "supertonic" ? saved.voice : undefined) });
+        return r.ok ? { ...r, engine } : r;
+      }
       if (!Object.hasOwn(choices, engine)) throw error("클라우드 목소리를 골라 주세요.", "provider");
       if (typeof text !== "string" || !text.trim() || text.length > 4000) {
         throw error("읽을 글을 4,000자 이내로 골라 주세요.", "request_limit");
@@ -136,5 +152,6 @@ window.createMungyeolCloudMedia = function createMungyeolCloudMedia(call, reques
   }
 
   return Object.freeze({ image, imageModels, speech: Object.freeze({ settings: speechSettings,
-    save: saveSpeech, synthesize, cancel: () => Promise.all([...speechInFlight].map(cancel)) }) });
+    save: saveSpeech, synthesize, cancel: () => { free?.cancel(); return Promise.all([...speechInFlight].map(cancel)); },
+    ...(free ? { installFree: () => free.install(p => installListener?.(p)), removeFree: () => free.remove(), onInstallProgress: fn => { installListener = fn; } } : {}) }) });
 };

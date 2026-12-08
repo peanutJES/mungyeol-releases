@@ -114,7 +114,7 @@
     return st.cfg;
   }
   const useAI = () => host.speech?.synthesize && st.cfg && st.cfg.engine !== "device" && st.cfg.ready;
-  const voiceEngineName = engine => ({ gemini: "Gemini", openai: "ChatGPT", xai: "Grok" }[engine] || "AI");
+  const voiceEngineName = engine => ({ gemini: "Gemini", openai: "ChatGPT", xai: "Grok", supertonic: "무료 AI 목소리" }[engine] || "AI");
   const voiceLabel = () => {
     if (useAI()) { const v = st.cfg.voices?.find((x) => x.id === st.cfg.voice); return `${voiceEngineName(st.cfg.engine)} · ${(v?.label || st.cfg.voice || "").split(" · ")[0]}`; }
     if (!canSpeakOnDevice()) return "음성 지원 없음";
@@ -443,35 +443,91 @@
     let engine = host.speech?.save ? cfg.engine || "device" : "device";
     let model = cfg.model, voice = cfg.voice;
     let devVoice = deviceVoice()?.name || "";
+    let speed = st.speed;
+    let gender = "all";
+    let installing = null;
+    let removeArmed = false;
+    let playingKey = null;
+    const SAMPLE = "안녕하세요. 문결이 이 목소리로 글을 읽어 드릴게요.";
+    const picked = (window.getSelection?.()?.toString() || "").replace(/\s+/g, " ").trim();
+    let tryText = picked.length >= 4 ? picked.slice(0, 120) : SAMPLE;
     const engines = cfg.engines || {};
-    const engineTabs = [["device", "기기 목소리"]];
+    const engineTabs = [["device", "기기 목소리", "speaker"]];
     if (host.speech?.save) {
+      if (engines.supertonic) engineTabs.push(["supertonic", "무료 AI 목소리", "sparkles"]);
       engineTabs.push(["gemini", "Gemini"], ["openai", "ChatGPT"]);
       if (engines.xai) engineTabs.push(["xai", "Grok"]);
     }
+    const TOTAL_MB = engines.supertonic?.sizeMB || 490;
+    const ABOUT = {
+      device: "이 기기(맥·윈도우·안드로이드)에 원래 들어 있는 음성이에요. 받을 것 없이 바로, 인터넷 없이 읽어요. 소리는 조금 기계적이에요.",
+      supertonic: "오픈소스 AI 음성 모델을 한 번 받아 두고 이 기기 안에서 읽어요. 기기 목소리보다 사람 말투에 가깝고, 받은 뒤에는 인터넷·요금이 없어요.",
+    };
+    const form = () => $("sheet-form");
+    const isSample = (key) => engine === "supertonic" && !(engines.supertonic || {}).ready && /^[FM]\d$/.test(key);
+    const row = (kind, key, name, sub, selected) => `<div class="row rv-row${playingKey === key ? " playing" : ""}" role="radio" tabindex="0" aria-checked="${selected}" data-${kind}="${esc(key)}" data-key="${esc(key)}">
+        <span class="rv-check">${icon("check")}</span>
+        <span class="row-title"><span class="rv-name">${esc(name)}</span>${sub ? `<span class="row-sub">${esc(sub)}</span>` : ""}</span>
+        <span class="rv-eq" aria-hidden="true"><i></i><i></i><i></i></span>
+        <button type="button" class="rv-play" data-try="${esc(key)}" title="${isSample(key) ? "샘플 듣기" : "들어 보기"}" aria-label="${esc(name)} 들어 보기">${icon(playingKey === key ? "stop" : "play")}</button>
+      </div>`;
+    const markPlaying = () => form()?.querySelectorAll(".rv-row").forEach((x) => {
+      const on = x.dataset.key === playingKey;
+      x.classList.toggle("playing", on);
+      const t = x.querySelector(".rv-play"); if (t) t.innerHTML = icon(on ? "stop" : "play");
+    });
+    const stopPreview = () => { stopSound(); playingKey = null; markPlaying(); };
+    const progressText = () => installing.pct < 100 ? `받는 중 · ${installing.mb}MB / 약 ${TOTAL_MB}MB` : "마무리하는 중…";
+    const modelGroup = (e) => {
+      if (engine !== "supertonic") return "";
+      if (e.ready) return `<div class="group rv-model"><div class="row">
+          <span class="row-icon">${icon("check")}</span>
+          <span class="row-title">이 기기에 받아 둔 모델<span class="row-sub">Supertonic 3 · 약 ${TOTAL_MB}MB · 오픈소스(OpenRAIL-M)</span></span>
+          <button type="button" class="btn danger" data-rv="remove">${removeArmed ? "한 번 더 누르면 지워요" : "모델 지우기"}</button></div></div>`;
+      return `<div class="group rv-model"><div class="row">
+          <span class="row-icon">${icon("download")}</span>
+          <span class="row-title">모델 받기<span class="row-sub" data-rv-sub>${installing ? progressText() : `약 ${TOTAL_MB}MB · 한 번만 받으면 돼요 · 아래에서 샘플을 먼저 들어 보세요`}</span>${installing ? `<span class="rv-bar"><i style="width:${installing.pct}%"></i></span>` : ""}</span>
+          <button type="button" class="btn primary" data-rv="install"${installing ? " disabled" : ""}>${installing ? "받는 중" : "받기"}</button></div></div>`;
+    };
     const draw = () => {
       const e = engines[engine] || {};
       const devices = deviceVoices().slice().sort((a, b) => (/^ko/i.test(b.lang) - /^ko/i.test(a.lang)) || a.name.localeCompare(b.name));
       const models = e.models || [];
       if (engine !== "device" && !models.some((m) => m.id === model)) model = models[0]?.id;
-      const voices = (e.voices || []).filter((v) => !v.only || v.only.includes(model));
+      let voices = (e.voices || []).filter((v) => !v.only || v.only.includes(model));
       if (engine !== "device" && !voices.some((v) => v.id === voice)) voice = voices[0]?.id;
+      const hasGender = voices.some((v) => /^[FM]\d/.test(v.id));
+      if (hasGender && gender !== "all") voices = voices.filter((v) => v.id[0] === gender);
       const m = models.find((x) => x.id === model);
       const won = Number.isFinite(m?.perMinuteUSD) ? Math.round(m.perMinuteUSD * 1400) : null;
+      const paid = engine !== "device" && engine !== "supertonic";
+      const about = ABOUT[engine] || e.note || "";
+      const listHTML = engine === "device"
+        ? (devices.map((v) => row("dv", v.name, v.name.replace(/^Microsoft\s+/i, ""), `${v.lang}${v.localService ? " · 이 기기" : " · 온라인"}`, v.name === devVoice)).join("") || '<div class="row"><span class="row-title rv-empty">이 기기에 설치된 목소리를 찾지 못했어요. 시스템 설정에서 한국어 목소리를 추가할 수 있어요.</span></div>')
+        : voices.map((v) => row("av", v.id, v.label.split(" · ")[0], v.label.split(" · ")[1] || "", v.id === voice)).join("");
       MG.openSheet({
         wide: true,
-        html: `<div class="sheet-body"><div class="sheet-head"><div class="sheet-glyph">${icon("speaker")}</div><h2>읽어 주는 목소리</h2><p class="lead">기기 목소리는 무료이고 인터넷 없이 읽어요. AI 목소리는 더 자연스럽고, 쓴 만큼 각 회사 요금이 나가요.</p></div>
-          <div class="seg-mini grow rv-engines" role="tablist">${engineTabs.map(([k, l]) => `<button type="button" data-eng="${k}" aria-pressed="${engine === k}">${k === "device" ? icon("speaker") : MG.brand(k)}<span>${l}</span></button>`).join("")}</div>
-          <p class="rv-note">${esc(e.note || "")}${engine !== "device" && !e.ready ? ` <button type="button" class="link-button" data-rv="key">${voiceEngineName(engine)} 키 넣기</button>` : ""}</p>
-          ${engine === "device" ? `<div class="rv-list">${devices.map((v) => `<button type="button" class="rv-item" data-dv="${esc(v.name)}" aria-pressed="${v.name === devVoice}"><span class="rv-name">${esc(v.name.replace(/^Microsoft\s+/i, ""))}</span><small>${esc(v.lang)}${v.localService ? " · 이 PC" : " · 온라인"}</small><span class="rv-try" data-try-dv="${esc(v.name)}" title="들어 보기">${icon("play")}</span></button>`).join("") || '<p class="rv-empty">이 PC에 설치된 목소리를 찾지 못했어요. Windows 설정 › 시간 및 언어 › 음성에서 한국어 목소리를 추가할 수 있어요.</p>'}</div>`
-          : `<label class="field"><span>모델</span><select class="input" id="rv-model">${models.map((x) => `<option value="${esc(x.id)}"${x.id === model ? " selected" : ""}>${esc(x.label)}</option>`).join("")}</select></label>
-          <div class="rv-price">${icon("info")}<span>${won == null ? (e.priceUrl ? '<button type="button" class="link-button" data-rv="price">공식 요금표</button>' : "API 사용량에 따라 요금이 부과돼요.") : `1분 약 ${won.toLocaleString("ko-KR")}원 · 1시간 약 ${(Math.round((won * 60) / 10) * 10).toLocaleString("ko-KR")}원${m?.free ? " · 무료 키 한도 안에서는 무료" : ""}${m?.note ? ` · ${esc(m.note)}` : ""}`}</span></div>
-          <div class="rv-list">${voices.map((v) => `<button type="button" class="rv-item" data-av="${esc(v.id)}" aria-pressed="${v.id === voice}"><span class="rv-name">${esc(v.label.split(" · ")[0])}</span><small>${esc(v.label.split(" · ")[1] || "")}</small><span class="rv-try" data-try-av="${esc(v.id)}" title="들어 보기">${icon("play")}</span></button>`).join("")}</div>`}
-          <p class="rv-claude">기기 목소리와 연결된 AI 목소리 중에서 골라 읽을 수 있어요.</p></div>
+        html: `<div class="sheet-body rv-sheet"><div class="sheet-head"><div class="sheet-glyph">${icon("speaker")}</div><h2>읽어 주는 목소리</h2><p class="lead">기기 목소리와 무료 AI 목소리는 모두 이 기기 안에서 읽어 요금이 없어요. Gemini·ChatGPT는 쓴 만큼 각 회사 요금이 나가요.</p></div>
+          <div class="seg-mini grow rv-engines" role="tablist">${engineTabs.map(([k, l, ic]) => `<button type="button" data-eng="${k}" aria-pressed="${engine === k}">${ic ? icon(ic) : MG.brand(k)}<span>${l}</span></button>`).join("")}</div>
+          <p class="rv-about">${esc(about)}${paid && !e.ready ? ` <button type="button" class="link-button" data-rv="key">${voiceEngineName(engine)} 키 넣기</button>` : ""}</p>
+          ${modelGroup(e)}
+          ${paid && models.length > 1 ? `<label class="field"><span>모델</span><select class="input" id="rv-model">${models.map((x) => `<option value="${esc(x.id)}"${x.id === model ? " selected" : ""}>${esc(x.label)}</option>`).join("")}</select></label>` : ""}
+          ${paid ? `<p class="rv-cost">${won == null ? (e.priceUrl ? '<button type="button" class="link-button" data-rv="price">공식 요금표</button>' : "API 사용량에 따라 요금이 부과돼요.") : `1분 약 ${won.toLocaleString("ko-KR")}원 · 1시간 약 ${(Math.round((won * 60) / 10) * 10).toLocaleString("ko-KR")}원${m?.free ? " · 무료 키 한도 안에서는 무료" : ""}${m?.note ? ` · ${esc(m.note)}` : ""}`}</p>` : ""}
+          <div class="rv-sec"><span>목소리${engine === "supertonic" && !e.ready ? " · 받기 전에도 ▶ 단추로 샘플을 들어 볼 수 있어요" : ""}</span>${hasGender ? `<div class="seg-mini rv-gender">${[["all", "전체"], ["F", "여성"], ["M", "남성"]].map(([k, l]) => `<button type="button" data-g="${k}" aria-pressed="${gender === k}">${l}</button>`).join("")}</div>` : ""}</div>
+          <div class="group rv-list" role="radiogroup">${listHTML}</div>
+          <div class="rv-sec"><span>들어 보기</span></div>
+          <div class="group">
+            <label class="row input-row"><span class="row-title">문장</span><input id="rv-text" maxlength="160" value="${esc(tryText)}" placeholder="들어 볼 문장"></label>
+            <div class="row"><span class="row-title">빠르기</span><div class="seg-mini rv-speed">${SPEEDS.map((s) => `<button type="button" data-sp="${s}" aria-pressed="${s === speed}">${s}×</button>`).join("")}</div></div>
+          </div></div>
           <div class="sheet-foot"><button type="button" class="btn" data-sheet-cancel>취소</button><button type="submit" class="btn primary">이 목소리로 읽기</button></div>`,
         onSubmit: async () => {
+          stopPreview();
+          if (engine === "supertonic" && !e.ready) throw new Error("먼저 ‘받기’를 눌러 무료 AI 목소리 모델을 받아 주세요.");
           if (engine !== "device" && !e.ready) throw new Error(`${voiceEngineName(engine)} 키를 먼저 넣어 주세요.`);
           if (engine === "device") localStorage.setItem("mg.read.voice", devVoice);
+          st.speed = speed; localStorage.setItem("mg.read.speed", String(speed));
+          if (st.audio) st.audio.playbackRate = speed;
           const r = await host.speech?.save?.(engine === "device" ? { engine } : { engine, model, voice });
           if (r?.ok === false) throw new Error(r.error || "목소리 설정을 저장하지 못했어요.");
           if (r?.ok) st.cfg = r;
@@ -480,33 +536,97 @@
           if (st.playing && !st.seek) { stopSound(); speak(st.at); }
         },
       });
-      const form = $("sheet-form");
-      form.querySelectorAll("[data-eng]").forEach((b) => (b.onclick = () => { engine = b.dataset.eng; draw(); }));
-      form.querySelectorAll("[data-dv]").forEach((b) => (b.onclick = (ev) => { if (ev.target.closest("[data-try-dv]")) return; devVoice = b.dataset.dv; form.querySelectorAll("[data-dv]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }));
-      form.querySelectorAll("[data-av]").forEach((b) => (b.onclick = (ev) => { if (ev.target.closest("[data-try-av]")) return; voice = b.dataset.av; form.querySelectorAll("[data-av]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }));
-      form.querySelector("#rv-model")?.addEventListener("change", (ev) => { model = ev.target.value; draw(); });
-      form.querySelector("[data-rv=key]")?.addEventListener("click", () => { MG.closeSheet().then(() => MG.openAISetup(engine)); });
-      form.querySelector("[data-rv=price]")?.addEventListener("click", () => host.openExternal?.(e.priceUrl));
-      const sample = "안녕하세요. 문결이 이 목소리로 글을 읽어 드려요.";
-      form.querySelectorAll("[data-try-dv]").forEach((t) => (t.onclick = (ev) => {
-        ev.stopPropagation();
-        stopSound();
-        const u = new SpeechSynthesisUtterance(sample);
-        const v = deviceVoices().find((x) => x.name === t.dataset.tryDv);
-        if (v) { u.voice = v; u.lang = v.lang; }
-        deviceSpeech().speak(u);
+      const f = form();
+      f.querySelector("[data-sheet-cancel]")?.addEventListener("click", stopPreview, { capture: true });
+      f.querySelectorAll("[data-eng]").forEach((b) => (b.onclick = () => { stopPreview(); engine = b.dataset.eng; gender = "all"; removeArmed = false; draw(); }));
+      f.querySelectorAll("[data-g]").forEach((b) => (b.onclick = () => { gender = b.dataset.g; draw(); }));
+      f.querySelectorAll("[data-sp]").forEach((b) => (b.onclick = () => {
+        speed = Number(b.dataset.sp);
+        f.querySelectorAll("[data-sp]").forEach((x) => x.setAttribute("aria-pressed", x === b));
+        if (st.audio && playingKey) st.audio.playbackRate = speed;
       }));
-      form.querySelectorAll("[data-try-av]").forEach((t) => (t.onclick = async (ev) => {
-        ev.stopPropagation();
-        if (!e.ready) { MG.sheetError(`${voiceEngineName(engine)} 키를 먼저 넣어 주세요.`); return; }
-        t.classList.add("busy");
-        const r = await host.speech.synthesize(sample, { engine, model, voice: t.dataset.tryAv });
-        t.classList.remove("busy");
-        if (!r?.ok) { MG.sheetError(r?.error || "들어 보기를 하지 못했어요."); return; }
-        stopSound();
-        st.audio = new Audio(`data:${r.mime};base64,${r.data}`);
-        st.audio.play().catch(() => {});
-      }));
+      const txt = f.querySelector("#rv-text");
+      txt?.addEventListener("input", () => { tryText = txt.value; });
+      txt?.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); const sel = f.querySelector('.rv-row[aria-checked="true"]'); if (sel) preview(sel.dataset.key, sel); } });
+      f.querySelector("#rv-model")?.addEventListener("change", (ev) => { model = ev.target.value; draw(); });
+      const playUrl = (url, key) => {
+        st.audio = new Audio(url);
+        st.audio.playbackRate = speed;
+        st.audio.onended = () => { if (playingKey === key) { playingKey = null; markPlaying(); } };
+        st.audio.play().catch(() => { playingKey = null; markPlaying(); });
+      };
+      async function preview(key, el) {
+        if (playingKey === key) { stopPreview(); return; }
+        const text = (tryText || "").trim() || SAMPLE;
+        stopPreview();
+        if (el.dataset.dv != null) {
+          const u = new SpeechSynthesisUtterance(text);
+          const v = deviceVoices().find((x) => x.name === key);
+          if (v) { u.voice = v; u.lang = v.lang; }
+          u.rate = speed;
+          u.onend = u.onerror = () => { if (playingKey === key) { playingKey = null; markPlaying(); } };
+          playingKey = key; markPlaying();
+          deviceSpeech().speak(u);
+          return;
+        }
+        // 모델을 받기 전에는 앱에 든 짧은 샘플(같은 모델로 미리 만든 소리)을 들려준다
+        if (isSample(key)) { playingKey = key; markPlaying(); playUrl(`voice-samples/${key}.webm`, key); return; }
+        if (!(engines[engine] || {}).ready) { MG.sheetError(`${voiceEngineName(engine)} 키를 먼저 넣어 주세요.`); return; }
+        playingKey = key; markPlaying(); el.classList.add("loading");
+        const token = st.token;
+        const r = await host.speech.synthesize(text, { engine, model, voice: key });
+        el.classList.remove("loading");
+        if (playingKey !== key || token !== st.token) return;
+        if (!r?.ok) { playingKey = null; markPlaying(); MG.sheetError(r?.error || "들어 보기를 하지 못했어요."); return; }
+        playUrl(`data:${r.mime};base64,${r.data}`, key);
+      }
+      const choose = (b) => {
+        if (b.dataset.dv != null) devVoice = b.dataset.dv; else voice = b.dataset.av;
+        f.querySelectorAll(".rv-row").forEach((x) => x.setAttribute("aria-checked", x === b));
+      };
+      f.querySelectorAll(".rv-row").forEach((b) => {
+        b.onclick = (ev) => { choose(b); if (ev.target.closest(".rv-play")) preview(b.dataset.key, b); };
+        b.ondblclick = () => preview(b.dataset.key, b);
+        b.onkeydown = (ev) => {
+          if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); choose(b); preview(b.dataset.key, b); }
+          if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { ev.preventDefault(); const all = [...f.querySelectorAll(".rv-row")]; const n = all[all.indexOf(b) + (ev.key === "ArrowDown" ? 1 : -1)]; if (n) { n.focus(); choose(n); } }
+        };
+      });
+      f.querySelector("[data-rv=install]")?.addEventListener("click", async (ev) => {
+        stopPreview();
+        ev.currentTarget.disabled = true;
+        installing = { pct: 0, mb: 0 };
+        draw();
+        host.speech.onInstallProgress?.((p) => {
+          installing = { mb: p.mb, pct: p.done >= p.total ? 100 : Math.min(99, Math.round((p.mb / TOTAL_MB) * 100)) };
+          const g = form()?.querySelector(".rv-model"); if (!g) return;
+          const bar = g.querySelector(".rv-bar i"), sub = g.querySelector("[data-rv-sub]");
+          if (bar) bar.style.width = `${installing.pct}%`;
+          if (sub) sub.textContent = progressText();
+        });
+        const r = await host.speech.installFree();
+        installing = null;
+        if (!r?.ok) { draw(); MG.sheetError(r?.error || "모델을 받지 못했어요. 인터넷 연결을 확인해 주세요."); return; }
+        const fresh = await loadCfg().catch(() => null);
+        if (fresh?.engines) Object.assign(engines, fresh.engines);
+        MG.toast("무료 AI 목소리를 받았어요. 이제 인터넷 없이 읽을 수 있어요.");
+        if (engine === "supertonic") draw();
+      });
+      f.querySelector("[data-rv=remove]")?.addEventListener("click", async (ev) => {
+        if (!removeArmed) { removeArmed = true; ev.currentTarget.textContent = "한 번 더 누르면 지워요"; setTimeout(() => { if (removeArmed) { removeArmed = false; const b = form()?.querySelector("[data-rv=remove]"); if (b) b.textContent = "모델 지우기"; } }, 4000); return; }
+        removeArmed = false;
+        stopPreview();
+        const r = await host.speech.removeFree?.();
+        if (!r?.ok) { MG.sheetError(r?.error || "모델을 지우지 못했어요."); return; }
+        const fresh = await loadCfg().catch(() => null);
+        if (fresh?.engines) Object.assign(engines, fresh.engines);
+        st.cache.clear();
+        MG.toast(`무료 AI 목소리 모델을 지웠어요(약 ${TOTAL_MB}MB 확보). 필요하면 다시 받을 수 있어요.`);
+        draw();
+      });
+      f.querySelector("[data-rv=key]")?.addEventListener("click", () => { stopPreview(); MG.closeSheet().then(() => MG.openAISetup(engine)); });
+      f.querySelector("[data-rv=price]")?.addEventListener("click", () => host.openExternal?.(e.priceUrl));
+      requestAnimationFrame(() => { const l = f.querySelector(".rv-list"), s = l?.querySelector('.rv-row[aria-checked="true"]'); if (l && s) l.scrollTop = Math.max(0, s.offsetTop - (l.clientHeight - s.offsetHeight) / 2); });
     };
     draw();
   }

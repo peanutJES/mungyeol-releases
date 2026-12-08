@@ -181,7 +181,8 @@
   async function inAppAction(kind, version) {
     if (actionPending || savePromptOpen || updateVersion(state) !== version) return;
     const mg = window.MG;
-    if (kind !== "cancel" && mg?.doc?.dirty) {
+    // 받기는 문서와 상관없어 바로 시작하고, 바꿔 설치할 때만 저장할지 묻는다
+    if (kind === "install" && mg?.doc?.dirty) {
       savePromptOpen = true;
       mg.simpleSheet({
         glyph: "save",
@@ -245,6 +246,8 @@
           && status === "available") return;
       state = result;
       renderInApp();
+      // Folane처럼: 맥은 새 판을 찾으면 바로 뒤에서 받아 두고, 다 받으면 ‘다시 켜서 업데이트’를 띄운다
+      if (mac && status === "available" && version !== dismissedVersion) setTimeout(() => inAppAction("start", version), 0);
       return;
     }
     if (status === "current" || status === "unconfigured") {

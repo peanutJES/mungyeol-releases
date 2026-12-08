@@ -482,8 +482,28 @@
     ];
   }
 
-  function build({ issue, link, table, obj, hasSel }) {
+  // 맥 맞춤법 사전이 빨간 밑줄을 그은 낱말: 고칠 말·사전에 추가
+  function osSpellItems(spell) {
+    const wordRange = () => {
+      const c = document.caretRangeFromPoint(spell.x, spell.y);
+      if (!c || !editor.contains(c.startContainer) || c.startContainer.nodeType !== 3) return null;
+      const t = c.startContainer.data; let s = c.startOffset, e = s;
+      while (s > 0 && /[\p{L}\p{N}\p{M}]/u.test(t[s - 1])) s--;
+      while (e < t.length && /[\p{L}\p{N}\p{M}]/u.test(t[e])) e++;
+      if (t.slice(s, e) !== spell.word) return null;
+      const r = document.createRange(); r.setStart(c.startContainer, s); r.setEnd(c.startContainer, e); return r;
+    };
+    const fix = (w) => () => { const r = wordRange(); if (!r) { MG.toast("고칠 낱말을 찾지 못했어요.", "warn"); return; } MG.selectRange(r); MG.record(); MG.exec("insertText", w); MG.commit(); };
+    return [
+      { title: `맞춤법(맥 사전) · ‘${spell.word}’` },
+      ...(spell.suggestions.length ? spell.suggestions.map((w, i) => ({ label: w, icon: i ? undefined : "check", strong: !i, run: fix(w), keep: true })) : [{ title: "고칠 말 제안이 없어요" }]),
+      { label: "사전에 추가(밑줄 지우기)", icon: "eyeOff", run: () => MG.host.spell?.addWord(spell.word) },
+      { label: "한국어 사전에서 찾기", icon: "summary", run: () => window.MGDictionary?.open(spell.word) },
+    ];
+  }
+  function build({ issue, link, table, obj, hasSel, spell }) {
     const items = [];
+    if (spell?.word && !issue) items.push(...osSpellItems(spell), "-");
     if (issue) items.push(...spellItems(issue), "-");
     if (link) items.push(...linkItems(link), "-");
     if (obj) items.push(...objectItems(obj), "-");
@@ -548,7 +568,7 @@
   }
 
   // ---------------------------------------------------------------- 열기
-  function openAt(x, y, target, keepSelection = false) {
+  function openAt(x, y, target, keepSelection = false, spell = null) {
     MG.refreshProof?.();
     const sel = window.getSelection();
     let r = sel.rangeCount ? sel.getRangeAt(0) : null;
@@ -567,11 +587,12 @@
     const issue = caret && (MG.proofIssues?.() || []).find(({ range }) => { try { return range.isPointInRange(caret.startContainer, caret.startOffset); } catch { return false; } });
     const link = target?.closest?.("a[href]");
     const table = (r && (r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement)?.closest?.("td,th")) || target?.closest?.("td,th");
-    open(build({ issue, link: link && editor.contains(link) ? link : null, table: table && editor.contains(table) ? table : null, obj: obj && editor.contains(obj) ? obj : null, hasSel }), x, y);
+    open(build({ issue, spell, link: link && editor.contains(link) ? link : null, table: table && editor.contains(table) ? table : null, obj: obj && editor.contains(obj) ? obj : null, hasSel }), x, y);
   }
   editor.addEventListener("contextmenu", (e) => {
     if (e.defaultPrevented || e.target.closest?.("input, textarea")) return;
-    e.preventDefault();
+    const osSpell = !!(MG.host.spell && editor.spellcheck && e.clientX && !e.target.closest?.("img, .mg-shape, .mg-chart"));
+    if (!osSpell) e.preventDefault();
     e.stopImmediatePropagation();
     const selection = window.getSelection();
     if (window.mungyeol?.platform === "android" && (e.pointerType === "touch" || e.sourceCapabilities?.firesTouchEvents) &&
@@ -589,8 +610,22 @@
       if (panels[0]) focusFirst(panels[0]);
       return;
     }
+    // 맥 맞춤법 사전을 쓸 때는 기본 동작을 막지 않고, 메인이 알려 주는 틀린 낱말을 받아 메뉴를 연다
+    if (osSpell) {
+      const wait = { x: e.clientX, y: e.clientY, target: e.target };
+      pendingSpell = wait;
+      setTimeout(() => { if (pendingSpell === wait) { pendingSpell = null; openAt(wait.x, wait.y, wait.target); } }, 250);
+      return;
+    }
     openAt(e.clientX, e.clientY, e.target);
   }, true);
+  let pendingSpell = null;
+  MG.host.spell?.onContext((p) => {
+    const wait = pendingSpell;
+    if (!wait) return;
+    pendingSpell = null;
+    openAt(wait.x, wait.y, wait.target, false, p?.word ? { x: wait.x, y: wait.y, word: String(p.word), suggestions: (p.suggestions || []).map(String) } : null);
+  });
 
   // ---------------------------------------------------------------- 단축키(한글과 같게)
   document.addEventListener("keydown", (e) => {

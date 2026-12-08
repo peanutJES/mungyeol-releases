@@ -97,6 +97,7 @@
     { label: "Georgia", css: "Georgia" },
     { label: "Arial", css: "Arial" },
   ];
+  const NEW_DOC_FONT = '"KoPub 바탕"';
   const firstFontFamily = (value) => value.trim().match(/^("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,]+)/)?.[0].trim() || "";
   function singleFontFamily(value) {
     if (typeof value !== "string" || value.length > 160 || /[;{}<>\x00-\x1f]|\b(?:var|url)\s*\(/i.test(value)) return null;
@@ -111,6 +112,7 @@
   // 알림은 맨 위 층(top layer)에 띄운다 → 열린 설정 창(dialog) 위에도 보인다. 다시 띄울 때마다 맨 위로 올린다
   let toastTimer = 0, toastHide = 0;
   function toast(message, kind = "ok") {
+    if (ui.quietSave) return; // 자동 저장의 성공 알림은 상태 줄에 작게 띄운다
     const t = $("toast");
     t.innerHTML = `${icon(kind === "warn" ? "alert" : "check", kind === "warn" ? "warn" : "")}<span>${esc(message)}</span>`;
     clearTimeout(toastTimer); clearTimeout(toastHide);
@@ -139,6 +141,15 @@
     const r = activeRange();
     if (r) ui.lastRange = r.cloneRange();
   }
+  // 글꼴·크기 칸을 누르면 편집 영역이 초점을 잃어 고른 부분이 안 보였다 → 고른 자리를 칠해 둔다(2026-12-08)
+  function paintKept() {
+    if (!CSS.highlights) return;
+    const r = ui.lastRange;
+    const keep = r && !r.collapsed && document.activeElement !== editor && !editor.contains(document.activeElement) && editor.contains(r.startContainer);
+    if (keep) CSS.highlights.set("mg-kept", new Highlight(r)); else CSS.highlights.delete("mg-kept");
+  }
+  document.addEventListener("focusin", () => setTimeout(paintKept, 0));
+  document.addEventListener("focusout", () => setTimeout(paintKept, 0));
   function captureViewport() {
     return { turn: doc.turn, canvasTop: canvas.scrollTop, canvasLeft: canvas.scrollLeft, windowX: window.scrollX, windowY: window.scrollY };
   }
@@ -635,7 +646,13 @@
 
   function normalizeSettings(v) {
     const s = defaults();
-    if (!v || typeof v !== "object") return s;
+    // 새 문서는 바탕(KoPub 바탕) 10pt로 시작한다
+    if (!v || typeof v !== "object") {
+      const fresh = { ...s, font: NEW_DOC_FONT, baseSize: 10 };
+      // 저장되지 않는 표시: 이 기기에 KoPub 바탕이 없으면 글꼴 없음 창 대신 있는 바탕 글꼴로 조용히 바꾼다(fonts.js)
+      Object.defineProperty(fresh, "newDocFont", { value: true, enumerable: false });
+      return fresh;
+    }
     for (const k of Object.keys(s.margins)) {
       const raw = v.margins?.[k];
       const n = Number(raw);
@@ -657,7 +674,7 @@
     s.pageNumbers = v.pageNumbers === true;
     s.headerText = typeof v.headerText === "string" ? v.headerText.slice(0, 250) : "";
     s.footerText = typeof v.footerText === "string" ? v.footerText.slice(0, 250) : "";
-    s.baseSize = Number(v.baseSize) >= 6 && Number(v.baseSize) <= 30 ? Number(v.baseSize) : 11;
+    s.baseSize = Number(v.baseSize) >= 6 && Number(v.baseSize) <= 30 ? Number(v.baseSize) : 10;
     s.font = singleFontFamily(v.font);
     if (Number.isInteger(v.fontWeight) && v.fontWeight >= 1 && v.fontWeight <= 1000) s.fontWeight = v.fontWeight;
     s.numberPos = NUMBER_POS[v.numberPos] ? v.numberPos : "bottom-center";
@@ -1216,7 +1233,7 @@
   }
 
   // ---------------------------------------------------------------- 서식 반영
-  let defaultFont = '"산돌고딕 Neo"';
+  let defaultFont = '"KoPub 바탕"';
   function styleOf(block) {
     if (!block) return "body";
     const tag = block.tagName;
@@ -1358,6 +1375,9 @@
     reflectFontFamily(font);
   }
   function applyFontChoice(value, variant = null) {
+    // 굵기별 이름(KoPub바탕체 Light 등)은 가족 이름 + 굵기로 넣는다
+    const canon = window.MGFonts?.canonicalKoPub?.(variant?.family || firstFontFamily(String(value || "")).replace(/^['"]|['"]$/g, ""));
+    if (canon && window.MGFonts.available(canon.family)) { value = cssFamily(canon.family); if (variant) variant = { ...variant, family: canon.family, face: canon.family }; else if (canon.weight) variant = { weight: canon.weight, family: canon.family, face: canon.family }; }
     const family = variant?.family;
     const font = singleFontFamily(family ? cssFamily(family) : value);
     if (!font || doc.settings.readOnly) return;
@@ -2430,10 +2450,20 @@
         CSS.highlights.set(`proof-${type}`, marks);
       }
     }
+    editor.spellcheck = !!ui.proof; // 운영체제(맥) 맞춤법 사전 밑줄도 함께 켠다
     const n = proofIssues.length;
     $("sb-proof-text").textContent = !ui.proof ? "자동 교정 밑줄 꺼짐" : n ? `교정 제안 ${n}개` : "교정 제안 없음";
     $("sb-proof").classList.toggle("has", ui.proof && n > 0);
     $("proof-total").textContent = nf(n);
+  }
+  // 미니 도구창 '맞춤법': 고른 글의 규칙 교정 제안을 보여 주고, AI가 연결돼 있으면 AI 맞춤법 검사도 연다
+  function selbarProof() {
+    const r = ui.lastRange && !ui.lastRange.collapsed ? ui.lastRange.cloneRange() : null;
+    refreshProof();
+    const inSel = r ? proofIssues.filter((i) => { try { return r.intersectsNode(i.range.startContainer) && r.compareBoundaryPoints(Range.START_TO_START, i.range) <= 0 && r.compareBoundaryPoints(Range.END_TO_END, i.range) >= 0; } catch { return false; } }) : [];
+    if (window.MGAIProof) { if (r) selectRange(r); window.MGAIProof.open("spelling"); }
+    else if (!inSel.length) proofList();
+    toast(inSel.length ? `고른 글에서 교정 제안 ${inSel.length}개를 찾았어요(빨간 물결 밑줄).` : "고른 글에서 규칙으로 찾은 맞춤법 오류는 없어요. 맥 사전이 표시한 빨간 밑줄은 오른쪽 단추로 고칠 수 있어요.");
   }
   function proofList() {
     refreshProof();
@@ -2543,6 +2573,8 @@
       </span><span class="selbar-group selbar-actions" role="group" aria-label="링크, 메모와 AI">
       <button type="button" data-action="link" title="링크">${icon("link")}</button>
       <button type="button" data-action="comment" title="메모">${icon("note")}</button>
+      <button type="button" class="selbar-text" data-action="selbar-dict" title="한국어 사전에서 찾기 (${shortcutLabel("Ctrl+Shift+D")})" aria-label="한국어 사전">사전</button>
+      <button type="button" class="selbar-text" data-action="selbar-proof" title="고른 글 맞춤법·띄어쓰기 검사" aria-label="맞춤법 검사">맞춤법</button>
       <span class="sep"></span>
       <button type="button" class="ai-btn" data-action="menu-ai-selection" title="AI에게 맡기기">${icon("sparkles")}AI</button></span>`;
   }
@@ -2555,7 +2587,9 @@
   window.addEventListener("keydown", (e) => { if (e.key === "Shift") selShiftDown = true; }, true);
   window.addEventListener("keyup", (e) => { if (e.key === "Shift" && selShiftDown) { selShiftDown = false; clearTimeout(selbarTimer); selbarTimer = setTimeout(placeSelbar, 60); } }, true);
   window.addEventListener("blur", () => { selPointerDown = false; selShiftDown = false; });
+  const selbarOff = () => { try { return JSON.parse(localStorage.getItem("mg.prefs") || "{}").selbar === false; } catch { return false; } };
   function placeSelbar() {
+    if (selbarOff()) { hideSelbar(); return; }
     if (selbar.hidden && (selPointerDown || selShiftDown)) return;
     const r = activeRange();
     if (!r || r.collapsed || sheet.open || !r.toString().trim() || window.MGObjects?.selected) { hideSelbar(); return; }
@@ -2574,9 +2608,10 @@
     const w = selbar.offsetWidth, h = selbar.offsetHeight;
     const mid = (Math.min(first.left, last.left) + Math.max(first.right, last.right)) / 2;
     const x = Math.max(Math.max(0, c.left) + 8, Math.min(mid - w / 2, Math.min(c.right, innerWidth) - w - 8));
-    let y = first.top - h - 10;
+    // 고른 글과 붙지 않게 한 줄 정도 띄운다(2026-12-08)
+    let y = first.top - h - 24;
     const below = y < c.top + 6;
-    if (below) y = last.bottom + 10;
+    if (below) y = last.bottom + 24;
     selbar.classList.toggle("below", below);
     selbar.style.left = `${x}px`;
     selbar.style.top = `${Math.min(y, window.innerHeight - h - 40)}px`;
@@ -3388,6 +3423,8 @@
     portrait: () => { doc.settings.orientation = "portrait"; renderPage(); changed(); },
     landscape: () => { doc.settings.orientation = "landscape"; renderPage(); changed(); },
     proof: proofList,
+    "selbar-dict": () => { hideSelbar(); if (window.MGDictionary) window.MGDictionary.open(); else toast("사전을 불러오지 못했어요.", "warn"); },
+    "selbar-proof": () => { hideSelbar(); selbarProof(); },
     privacy: privacyCheck,
     comments: notesList,
     "zoom-in": () => setZoom(ui.zoom + 10),
@@ -3763,7 +3800,7 @@
     const m1 = width("monospace"), m2 = width("serif");
     const ok = probes.filter((f) => width(`${f.css}, monospace`) !== m1 || width(`${f.css}, serif`) !== m2);
     fontCatalog.picks = ok.length ? ok : FONTS;
-    defaultFont = ok.some((f) => f.label === "산돌고딕 Neo") ? '"산돌고딕 Neo"' : '"Malgun Gothic"';
+    defaultFont = ok.some((f) => f.label === "KoPub 바탕") ? '"KoPub 바탕"' : '"Batang"';
     // 이 PC에 설치된 글꼴(세로쓰기용 @글꼴·산돌고딕 굵기별 이름·추천에 이미 있는 것은 뺀다)
     try {
       if (window.queryLocalFonts) {
@@ -3772,7 +3809,7 @@
         window.MGFonts?.setSystemFaces(faces);
         const picked = new Set(fontCatalog.picks.map((f) => f.css.replace(/^"|"$/g, "")));
         picked.add("Malgun Gothic"); picked.add("Batang"); picked.add("HCR Batang");
-        const rest = fams.filter((n) => n && !n.startsWith("@") && !/^AppleSDGothicNeo|^KoPub(World)?(Batang|Dotum)/i.test(n) && !picked.has(n));
+        const rest = fams.filter((n) => n && !n.startsWith("@") && !/^AppleSDGothicNeo|^KoPub\s*(World)?\s*(Batang|Dotum|바탕|돋움)/i.test(n) && !picked.has(n));
         fontCatalog.ko = rest.filter(isKoreanFont).sort((a, b) => (KO_NAMES[a] || a).localeCompare(KO_NAMES[b] || b, "ko"));
         fontCatalog.en = rest.filter((n) => !isKoreanFont(n)).sort((a, b) => a.localeCompare(b, "en"));
       }

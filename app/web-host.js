@@ -7,7 +7,7 @@
   if (window.mungyeol) return;
   document.documentElement.classList.add("mg-web");
 
-  const VERSION = "2.6.27";
+  const VERSION = "2.6.28";
   const MAX_BYTES = 16 * 1024 * 1024;
   const UNPACK_LIMIT = 24 * 1024 * 1024;
   const OPENABLE = ["hwpx", "hwp", "docx", "txt", "md", "mgy", "fwp", "html", "htm"];
@@ -673,7 +673,15 @@
     entry: "사전 원문을 열지 못했습니다.",
   };
   const dictError = (code) => ({ ok: false, code, error: DICT_ERRORS[code] || "국립국어원 사전에 연결하지 못했습니다." });
-  const dictKey = () => { try { return localStorage.getItem(DICT_KEY); } catch { return null; } };
+  // 기본 인증키(무료 키, 사용자 허락): 누구나 키 없이 바로 찾게 한다. 웹은 요청 주소에 키가 보이므로 감싸기는 평문 노출만 막는다.
+  const BUILTIN_DICT = ["85a242c4f58554d5b542e4","5fc5d235b312c513f52502","446fb59515f455c204d5"];
+  const builtinDictKey = (() => { let v; return () => v ??= (() => { try {
+    const m = "mungyeol·web";
+    const k = BUILTIN_DICT.join("").split("").reverse().join("").match(/../g).map((h, i) => String.fromCharCode(parseInt(h, 16) ^ m.charCodeAt(i % m.length))).join("");
+    return /^[0-9A-F]{32}$/i.test(k) ? k : null;
+  } catch { return null; } })(); })();
+  const userDictKey = () => { try { return localStorage.getItem(DICT_KEY); } catch { return null; } };
+  const dictKey = () => userDictKey() || builtinDictKey();
   let dictBusy = false;
   function parseDictionary(xmlText) {
     const xml = new DOMParser().parseFromString(xmlText, "application/xml");
@@ -694,8 +702,8 @@
     return { ok: true, total, items };
   }
   const dictionary = Object.freeze({
-    status: async () => ({ configured: !!dictKey() }),
-    clearKey: async () => { try { localStorage.removeItem(DICT_KEY); } catch { return dictError("storage"); } return { ok: true, configured: false }; },
+    status: async () => ({ configured: !!dictKey(), builtin: !userDictKey() }),
+    clearKey: async () => { try { localStorage.removeItem(DICT_KEY); } catch { return dictError("storage"); } return { ok: true, configured: !!builtinDictKey(), builtin: true }; },
     saveKey: async (key) => {
       const value = String(key || "").trim();
       if (!/^[0-9A-Fa-f]{32}$/.test(value)) return dictError("key_format");

@@ -637,14 +637,16 @@
         <div class="group">
           <label class="row"><span class="row-title">실시간 맞춤법 밑줄</span><span class="switch"><input type="checkbox" name="proof"${ui.proof ? " checked" : ""}><span></span></span></label>
           <label class="row"><span class="row-title">빠른 교정(띄어 쓸 때 맞춤법 자동 고침)</span><span class="switch"><input type="checkbox" name="qc"${prefs.quickCorrect ? " checked" : ""}><span></span></span></label>
+          <label class="row"><span class="row-title">글을 고르면 작은 도구창 띄우기</span><span class="switch"><input type="checkbox" name="selbar"${prefs.selbar !== false ? " checked" : ""}><span></span></span></label>
+          <label class="row"><span class="row-title">자동 저장 때 원본 한글 문서에도 저장<small style="display:block;font-size:11px;color:var(--text-3);font-weight:500">한 번 저장했거나 연 .hwpx·.mgy 문서</small></span><span class="switch"><input type="checkbox" name="autoorig"${prefs.autosaveOriginal !== false ? " checked" : ""}><span></span></span></label>
           <label class="row"><span class="row-title">도구 이름 보이기</span><span class="switch"><input type="checkbox" name="labels"${prefs.labels ? " checked" : ""}><span></span></span></label>
           <label class="row"><span class="row-title">자동 저장<small style="display:block;font-size:11px;color:var(--text-3);font-weight:500">되살리기용 사본 · 쉬는 30초 뒤에도</small></span><select class="select" name="auto">${[[0, "끄기"], [1, "1분마다"], [3, "3분마다"], [5, "5분마다"], [10, "10분마다"], [30, "30분마다"]].map(([v, l]) => `<option value="${v}"${Number(prefs.autosave) === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
           <label class="row"><span class="row-title">화면 테마</span><select class="select" name="theme">${[["system", "시스템 따라가기"], ["light", "밝게"], ["dark", "어둡게"]].map(([v, l]) => `<option value="${v}"${prefs.theme === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
         </div>
-        <p class="hint">자동 저장은 한 번 저장한 문결 문서(.mgy)에만 해요.</p>`) + sheetFoot("저장"),
+        <p class="hint">자동 저장은 되살리기용 사본을 남기고, 위 설정이 켜져 있으면 원본 문서에도 저장해요. 저장하면 아래 상태 줄에 잠깐 알려 줘요.</p>`) + sheetFoot("저장"),
       onSubmit: (data) => {
         ui.proof = data.has("proof"); $("proof-toggle").checked = ui.proof; MG.refreshProof();
-        prefs.quickCorrect = data.has("qc"); prefs.labels = data.has("labels"); prefs.autosave = Number(data.get("auto")) || 0; prefs.theme = String(data.get("theme"));
+        prefs.quickCorrect = data.has("qc"); prefs.labels = data.has("labels"); prefs.selbar = data.has("selbar"); prefs.autosaveOriginal = data.has("autoorig"); if (!prefs.selbar) MG.hideSelbar(); prefs.autosave = Number(data.get("auto")) || 0; prefs.theme = String(data.get("theme"));
         savePrefs(); applyPrefs(); host.setTheme?.(prefs.theme);
       },
     });

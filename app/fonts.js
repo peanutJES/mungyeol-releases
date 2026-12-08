@@ -355,9 +355,48 @@
       },
     });
   }
+  // 'KoPub바탕체 Light'·'KoPub Batang Bold'처럼 굵기가 이름에 붙은 글꼴을 한 가족(KoPub 바탕)+굵기로 묶는다(2026-12-08)
+  function canonicalKoPub(name) {
+    const cut = koPubCut(name);
+    if (!cut) return null;
+    const world = /^KoPubWorld/.test(cut.base);
+    const dotum = /돋움/.test(cut.base);
+    return { family: world ? cut.base : dotum ? "KoPub 돋움" : "KoPub 바탕", weight: cut.weight || null };
+  }
+  function unifyKoPub(root) {
+    let n = 0;
+    for (const el of root.querySelectorAll("[style]")) {
+      const list = families(el.style.fontFamily);
+      const hit = list.length && canonicalKoPub(list[0]);
+      if (!hit || (hit.family === list[0] && !hit.weight)) continue;
+      // 굵기별 이름으로만 있는 글꼴(가져온 파일·안드로이드 내장)은 묶은 이름이 없으니 그대로 둔다
+      if (!available(hit.family)) continue;
+      el.style.fontFamily = [hit.family, ...list.slice(1)].map(f => generic.has(key(f)) ? f : cssName(f)).join(", ");
+      if (hit.weight && !el.style.fontWeight) el.style.fontWeight = String(hit.weight);
+      if (el.dataset.fontFace) delete el.dataset.fontFace;
+      n++;
+    }
+    for (const marker of root.querySelectorAll("[data-note-html]")) {
+      const body = new DOMParser().parseFromString(marker.getAttribute("data-note-html"), "text/html").body;
+      if (unifyKoPub(body)) { marker.setAttribute("data-note-html", MG.sanitize(body.innerHTML)); n++; }
+    }
+    return n;
+  }
   async function documentLoaded() {
     const turn = MG.doc.turn;
     await Promise.all([catalog(), macReady]);
+    if (turn === MG.doc.turn && MG.doc.settings?.newDocFont && !available(families(MG.doc.settings.font)[0] || "")) {
+      // 새 문서 기본(KoPub 바탕)이 없는 기기: 윈도우 바탕 → 맥 명조 → 기본 명조 순으로 있는 것을 쓴다
+      const pick = ["Batang", "바탕", "AppleMyungjo", "Noto Serif KR", "NanumMyeongjo"].find(name => available(name));
+      MG.doc.settings.font = pick ? cssName(pick) : "serif";
+      MG.renderPage();
+    }
+    if (turn === MG.doc.turn) try {
+      unifyKoPub(MG.editor);
+      const first = families(MG.doc.settings.font)[0];
+      const hit = first && canonicalKoPub(first);
+      if (hit && available(hit.family)) { MG.doc.settings.font = cssName(hit.family); if (hit.weight && !MG.doc.settings.fontWeight) MG.doc.settings.fontWeight = hit.weight; MG.renderPage(); }
+    } catch {}
     if (turn === MG.doc.turn) noteAliases(turn);
     promptMissing(turn);
     window.MGFontPicker?.refresh(); // 연 문서의 글꼴로 서식 줄 글꼴 칸을 맞춘다(예전에는 커서를 옮기기 전까지 빈칸·엉뚱한 이름)
@@ -414,5 +453,5 @@
   });
   bridge?.onChanged?.(() => { registryTask = null; catalog(); });
   setSystemFaces(window.MGBundledFonts?.faces);
-  window.MGFonts = { aliases: () => Object.fromEntries(aliasOf), macReady: () => macReady, prepareDocument, documentLoaded, setSystemFamilies, setSystemFaces, weightsFor, manage, importFonts, missingFamilies, replaceMissing, available, families: () => [...imported.values()].filter(font => loaded.has(key(font.family))).map(font => font.family) };
+  window.MGFonts = { canonicalKoPub, unifyKoPub, aliases: () => Object.fromEntries(aliasOf), macReady: () => macReady, prepareDocument, documentLoaded, setSystemFamilies, setSystemFaces, weightsFor, manage, importFonts, missingFamilies, replaceMissing, available, families: () => [...imported.values()].filter(font => loaded.has(key(font.family))).map(font => font.family) };
 })();

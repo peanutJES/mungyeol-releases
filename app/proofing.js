@@ -44,6 +44,15 @@
     { pattern: /됌/gu, replacement: "됨" },
     { pattern: /돼어/gu, replacement: "되어" },
     { pattern: /되요(?![\p{L}\p{N}\p{M}_])/gu, replacement: "돼요" },
+    { pattern: /읍니다(?![\p{L}\p{N}\p{M}_])/gu, replacement: "습니다" },
+    { pattern: /(?<=[가-힣])세여(?![\p{L}\p{N}\p{M}_])/gu, replacement: "세요" },
+    { pattern: /(?<=[가-힣])네여(?![\p{L}\p{N}\p{M}_])/gu, replacement: "네요" },
+    { pattern: /(?<=[가-힣])까여(?![\p{L}\p{N}\p{M}_])/gu, replacement: "까요" },
+    { pattern: /(?<![\p{L}\p{N}\p{M}_])금새(?![\p{L}\p{N}\p{M}_])/gu, replacement: "금세" },
+    { pattern: /(?<![\p{L}\p{N}\p{M}_])문안하/gu, replacement: "무난하" },
+    { pattern: /(?<![\p{L}\p{N}\p{M}_])일부로(?![\p{L}\p{N}\p{M}_])/gu, replacement: "일부러" },
+    { pattern: /(?<![\p{L}\p{N}\p{M}_])어따(?=[ \t]*대고)/gu, replacement: "얻다" },
+    { pattern: /(?<![\p{L}\p{N}\p{M}_])안되(?=[ \t]*[.!?]|요|$)/gu, replacement: "안 돼" },
   ];
 
   const EnglishCorrections = Object.freeze({
@@ -74,6 +83,10 @@
   );
   const timePattern = new RegExp(
     wordStart + "(할|쓸|갈|올|볼|읽을|했을|봤을|만들|될|어릴|있을|없을)때(?=" + koreanParticle + wordEnd + ")",
+    "gu",
+  );
+  const auxExistPattern = new RegExp(
+    wordStart + "([가-힣]*(?:[아어여워와]|해|고|서))(있(?:다|는|고|어|었|을|으|기|지|음|습|던|게|도|네|니|으며|으면|어서|어요|었다|었던|습니다)?[가-힣]*)" + wordEnd,
     "gu",
   );
   const negativeAdverbPattern = new RegExp(wordStart + "않(?=[ \\t]+([가-힣]{2,})" + wordEnd + ")", "gu");
@@ -157,6 +170,13 @@
     }
     for (const match of text.matchAll(timePattern)) {
       report(match, "spacing", match[1] + " 때");
+    }
+    // 보조 용언 '있다'는 띄어 쓴다: 서있기 → 서 있기, 하고있다 → 하고 있다, 들어있는 → 들어 있는
+    for (const match of text.matchAll(auxExistPattern)) {
+      report(match, "spacing", match[1] + " " + match[2]);
+    }
+    for (const match of text.matchAll(/(?<![\p{L}\p{N}\p{M}_])([가-힣]*것)(같[가-힣]*)(?![\p{L}\p{N}\p{M}_])/gu)) {
+      report(match, "spacing", match[1] + " " + match[2]);
     }
     for (const match of text.matchAll(/뿐만아니라(?![\p{L}\p{N}\p{M}_])/gu)) {
       report(match, "spacing", "뿐만 아니라");
