@@ -99,7 +99,7 @@ body.no-labels .rb { height: 40px; min-width: 38px; } body.no-labels .rb-label {
 .fb-select:hover { box-shadow: 0 0 0 0.5px var(--line-strong), 0 2px 6px rgba(0, 0, 0, 0.08); }
 .fb-select:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent), 0 0 0 0.5px var(--accent); }
 .fb-select.style { width: 108px; font-weight: 600; }
-.fb-select.font { width: 136px; }
+.fb-select.font { width: 184px; } /* 2.6.30: ‘KoPubWorld바탕체 Medium’처럼 굵기까지 붙은 이름이 다 보이게 */
 .fb-size { display: flex; align-items: center; height: 30px; border-radius: 8px; background: var(--surface); box-shadow: 0 0 0 0.5px var(--line-strong); padding-left: 6px; flex: none; }
 .fb-size input { width: 38px; border: 0; outline: 0; background: transparent; text-align: right; font-variant-numeric: tabular-nums; font-size: 12.5px; }
 .fb-size input::-webkit-inner-spin-button { display: none; }

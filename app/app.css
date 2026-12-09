@@ -59,6 +59,7 @@
 @font-face { font-family: "AppleSDGothicNeo"; font-weight: 350 549; src: local("AppleSDGothicNeoM00"), local("AppleSDGothicNeo-Medium"); }
 @font-face { font-family: "AppleSDGothicNeo"; font-weight: 550 749; src: local("AppleSDGothicNeoB00"), local("AppleSDGothicNeo-Bold"); }
 @font-face { font-family: "AppleSDGothicNeo"; font-weight: 750 1000; src: local("AppleSDGothicNeoEB00"), local("AppleSDGothicNeo-ExtraBold"); }
+/* 굵기별 이름(KoPub바탕체 Light 등)은 각각 한 글꼴이다. 다른 판(KoPub ↔ KoPubWorld)만 깔려 있어도 그 판의 같은 굵기로 그린다(2.6.30) */
 
 
 
@@ -800,7 +801,7 @@ input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
 /* 2.6.29: 고른 글의 글꼴·크기 칸. 좁은 창에서는 빠진다(no-type) */
 .selbar-type { flex-wrap: nowrap; gap: 4px; padding-inline: 2px 6px; margin-inline-end: 3px; border-inline-end: 1px solid var(--line-strong); }
 .selbar.no-type .selbar-type { display: none; }
-.selbar .selbar-font { display: flex; align-items: stretch; width: 132px; height: 30px; border-radius: 15px; background: var(--fill); font-size: 12.5px; font-weight: 500; overflow: hidden; }
+.selbar .selbar-font { display: flex; align-items: stretch; width: 184px; height: 30px; border-radius: 15px; background: var(--fill); font-size: 12.5px; font-weight: 500; overflow: hidden; }
 .selbar .selbar-font .font-picker-query { padding-left: 12px; font-size: 12.5px; }
 .selbar .selbar-font > button { width: 26px; min-width: 26px; height: 30px; padding: 0; border-radius: 0 15px 15px 0; }
 .selbar .selbar-font > button:active { transform: none; }

@@ -13,7 +13,8 @@
   const measurement = document.createElement("canvas").getContext("2d");
   const fontDeclarations = css => (String(css || "").match(/(?:^|;)\s*(?:font(?:-(?:family|size|weight|style|stretch|kerning))?|--hwp-font-space)\s*:[^;]*/g) || []).join(";").replace(/\s*;\s*/g, ";").trim();
   const inkBoundary = '[style*="font" i],font[face],b,strong,h1,h2,h3,h4,h5,h6,[data-hwp-ink]';
-  const namedBatang = /^KoPubWorld\s*(?:바탕체|Batang)[\s-]*(Light|Medium)$/i;
+  // 2.6.30: KoPub·KoPubWorld 바탕체·돋움체의 Light·Medium 모두(굵기별 글꼴을 따로 쓰게 되어 진하게를 한글처럼 외곽선으로 그린다)
+  const namedBatang = /^KoPub(?:World)?\s*(?:바탕체|돋움체|Batang|Dotum)[\s-]*(Light|Medium)$/i;
 
   function fitNamedBold(root) {
     // Hancom draws an outline on this named face. Switching to the Bold font

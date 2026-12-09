@@ -137,6 +137,8 @@
   function weightsFor(family) {
     const name = families(family)[0] || "";
     const cut = koPubCut(name);
+    // 2.6.30: 'KoPubWorld바탕체 Light'처럼 굵기가 이름에 붙은 글꼴은 그 자체로 한 글꼴이라 굵기 줄을 따로 보이지 않는다
+    if (cut?.weight) return [];
     const lookup = cut?.base || name;
     const native = localFaces.get(key(lookup));
     if (!cut && native && !inspectedFamilies.has(key(lookup))) {
@@ -355,7 +357,7 @@
       },
     });
   }
-  // 'KoPub바탕체 Light'·'KoPub Batang Bold'처럼 굵기가 이름에 붙은 글꼴을 한 가족(KoPub 바탕)+굵기로 묶는다(2026-12-08)
+  // 'KoPub바탕체 Light'·'KoPub Batang Bold'처럼 굵기가 이름에 붙은 글꼴을 가족 이름과 굵기로 나눈다(옛 문서·검색어 풀이용)
   function canonicalKoPub(name) {
     const cut = koPubCut(name);
     if (!cut) return null;
@@ -363,39 +365,82 @@
     const dotum = /돋움/.test(cut.base);
     return { family: world ? cut.base : dotum ? "KoPub 돋움" : "KoPub 바탕", weight: cut.weight || null };
   }
-  function unifyKoPub(root) {
+  // 2.6.30: KoPub은 굵기마다 따로 깔리는 글꼴이라(한글에서도 KoPubWorld바탕체 Light·Medium·Bold가 각각 보인다)
+  // 목록에도 굵기마다 한 글꼴로 넣는다. 이 기기에 깔린 판(KoPubWorld·KoPub)을 굵기마다 따로 확인한다.
+  const KOPUB_SCRIPTS = [["바탕", "Batang"], ["돋움", "Dotum"]], KOPUB_CUTS = ["Light", "Medium", "Bold"];
+  let koPubCuts = [];
+  const koPubReady = (async () => {
+    if (typeof FontFace === "undefined") return;
+    const wanted = [];
+    for (const edition of ["KoPubWorld", "KoPub"]) for (const [ko, en] of KOPUB_SCRIPTS) for (const cut of KOPUB_CUTS)
+      wanted.push({name: `${edition}${ko}체 ${cut}`, src: `local("${edition}${en}${cut}"), local("${edition}${en} ${cut}"), local("${edition}${ko}체 ${cut}")`});
+    const found = await Promise.all(wanted.map(({src}) => new FontFace("mg-kopub-probe", src).load().then(() => true, () => false)));
+    koPubCuts = wanted.filter((_, i) => found[i]).map(({name}) => name);
+    if (koPubCuts.length) MG.refreshFontChoices?.();
+  })().catch(() => {});
+  // 묶음 이름(KoPub 바탕, KoPubWorld바탕체 등)과 굵기 → 굵기별 글꼴 이름
+  const GROUPED_KOPUB = /^KoPub(World)?\s*(바탕|돋움|Batang|Dotum)체?$/i;
+  function koPubCutFamily(name, weight) {
+    const hit = GROUPED_KOPUB.exec(String(name || "").trim());
+    if (!hit) return null;
+    const dotum = /돋움|dotum/i.test(hit[2]);
+    const script = dotum ? "돋움체" : "바탕체";
+    const cut = weight < 350 ? "Light" : weight < 550 ? "Medium" : "Bold";
+    let edition = hit[1] ? "KoPubWorld" : "KoPub";
+    // 문결이 쓰던 'KoPub 바탕'·'KoPub 돋움'은 두 판을 다 가리키던 이름이라 이 기기에 깔린 판을 고른다
+    if (/^KoPub (바탕|돋움)$/.test(String(name).trim())) {
+      const has = (ed) => koPubCuts.some(n => n.startsWith(ed + script));
+      edition = has("KoPubWorld") || !has("KoPub") ? "KoPubWorld" : "KoPub";
+    }
+    return `${edition}${script} ${cut}`;
+  }
+  const numericWeight = (value) => /^\d+$/.test(String(value || "").trim()) ? Number(value) : value === "bold" ? 700 : value === "normal" ? 400 : null;
+  // 2.6.28·2.6.29가 'KoPub 바탕 + 굵기 300'처럼 묶어 둔 글자를 굵기별 글꼴(KoPubWorld바탕체 Light)로 되돌린다.
+  // 묶어 두면 굵기 값이 빠질 때(붙여 넣기·굵게 끄기) Light 글자가 Medium으로 바뀌었다.
+  function splitKoPub(root, baseWeight = null) {
     let n = 0;
+    const live = root.isConnected;
+    const quote = (f) => generic.has(key(f)) ? f : cssName(f);
     for (const el of root.querySelectorAll("[style]")) {
       const list = families(el.style.fontFamily);
-      const hit = list.length && canonicalKoPub(list[0]);
-      if (!hit || (hit.family === list[0] && !hit.weight)) continue;
-      // 굵기별 이름으로만 있는 글꼴(가져온 파일·안드로이드 내장)은 묶은 이름이 없으니 그대로 둔다
-      if (!available(hit.family)) continue;
-      el.style.fontFamily = [hit.family, ...list.slice(1)].map(f => generic.has(key(f)) ? f : cssName(f)).join(", ");
-      if (hit.weight && !el.style.fontWeight) el.style.fontWeight = String(hit.weight);
-      if (el.dataset.fontFace) delete el.dataset.fontFace;
+      const own = numericWeight(el.style.fontWeight);
+      let first = list[0];
+      if (!first) {
+        // 굵기만 주고 글꼴은 문서 기본(묶음 이름)을 물려받은 글자
+        if (own == null || !live) continue;
+        first = families(getComputedStyle(el).fontFamily)[0];
+        if (!GROUPED_KOPUB.test(first || "")) continue;
+      } else if (!GROUPED_KOPUB.test(first)) continue;
+      const name = koPubCutFamily(first, own ?? baseWeight ?? 400);
+      if (!name) continue;
+      el.style.fontFamily = [name, ...list.slice(1)].map(quote).join(", ");
+      // 굵기 값이 굵기별 글꼴을 고른 것이라, 한글로 저장할 때 '진하게'를 덧붙이지 않게 그 글꼴 이름을 적어 둔다
+      if (own != null) el.dataset.fontFace = name; else if (el.dataset.fontFace) delete el.dataset.fontFace;
       n++;
     }
     for (const marker of root.querySelectorAll("[data-note-html]")) {
       const body = new DOMParser().parseFromString(marker.getAttribute("data-note-html"), "text/html").body;
-      if (unifyKoPub(body)) { marker.setAttribute("data-note-html", MG.sanitize(body.innerHTML)); n++; }
+      if (splitKoPub(body, baseWeight)) { marker.setAttribute("data-note-html", MG.sanitize(body.innerHTML)); n++; }
     }
     return n;
   }
   async function documentLoaded() {
     const turn = MG.doc.turn;
-    await Promise.all([catalog(), macReady]);
-    if (turn === MG.doc.turn && MG.doc.settings?.newDocFont && !available(families(MG.doc.settings.font)[0] || "")) {
+    await Promise.all([catalog(), macReady, koPubReady]);
+    if (turn === MG.doc.turn && MG.doc.settings?.newDocFont && !available(koPubCutFamily(families(MG.doc.settings.font)[0], 400) || families(MG.doc.settings.font)[0] || "")) {
       // 새 문서 기본(KoPub 바탕)이 없는 기기: 윈도우 바탕 → 맥 명조 → 기본 명조 순으로 있는 것을 쓴다
       const pick = ["Batang", "바탕", "AppleMyungjo", "Noto Serif KR", "NanumMyeongjo"].find(name => available(name));
       MG.doc.settings.font = pick ? cssName(pick) : "serif";
       MG.renderPage();
     }
     if (turn === MG.doc.turn) try {
-      unifyKoPub(MG.editor);
+      // 본문 글자를 먼저 나눈다(문서 기본 글꼴이 아직 묶음 이름일 때 물려받은 굵기를 읽어야 한다)
+      const baseWeight = numericWeight(MG.doc.settings.fontWeight);
+      const split = splitKoPub(MG.editor, baseWeight);
       const first = families(MG.doc.settings.font)[0];
-      const hit = first && canonicalKoPub(first);
-      if (hit && available(hit.family)) { MG.doc.settings.font = cssName(hit.family); if (hit.weight && !MG.doc.settings.fontWeight) MG.doc.settings.fontWeight = hit.weight; MG.renderPage(); }
+      const name = first && koPubCutFamily(first, baseWeight ?? 400);
+      if (name) MG.doc.settings.font = cssName(name);
+      if (name || split) { MG.renderPage(); window.MGHwpFit?.fit(); }
     } catch {}
     if (turn === MG.doc.turn) noteAliases(turn);
     promptMissing(turn);
@@ -453,5 +498,5 @@
   });
   bridge?.onChanged?.(() => { registryTask = null; catalog(); });
   setSystemFaces(window.MGBundledFonts?.faces);
-  window.MGFonts = { canonicalKoPub, unifyKoPub, aliases: () => Object.fromEntries(aliasOf), macReady: () => macReady, prepareDocument, documentLoaded, setSystemFamilies, setSystemFaces, weightsFor, manage, importFonts, missingFamilies, replaceMissing, available, families: () => [...imported.values()].filter(font => loaded.has(key(font.family))).map(font => font.family) };
+  window.MGFonts = { canonicalKoPub, splitKoPub, koPubCutFamily, koPubCuts: () => [...koPubCuts], koPubReady, aliases: () => Object.fromEntries(aliasOf), macReady: () => macReady, prepareDocument, documentLoaded, setSystemFamilies, setSystemFaces, weightsFor, manage, importFonts, missingFamilies, replaceMissing, available, families: () => [...imported.values()].filter(font => loaded.has(key(font.family))).map(font => font.family) };
 })();

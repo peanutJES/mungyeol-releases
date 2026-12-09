@@ -1375,9 +1375,8 @@
     reflectFontFamily(font);
   }
   function applyFontChoice(value, variant = null) {
-    // 굵기별 이름(KoPub바탕체 Light 등)은 가족 이름 + 굵기로 넣는다
-    const canon = window.MGFonts?.canonicalKoPub?.(variant?.family || firstFontFamily(String(value || "")).replace(/^['"]|['"]$/g, ""));
-    if (canon && window.MGFonts.available(canon.family)) { value = cssFamily(canon.family); if (variant) variant = { ...variant, family: canon.family, face: canon.family }; else if (canon.weight) variant = { weight: canon.weight, family: canon.family, face: canon.family }; }
+    // 2.6.30: 굵기별 이름(KoPubWorld바탕체 Light 등)은 그 이름 그대로 한 글꼴로 넣는다(2.6.28·2.6.29는 가족 이름 + 굵기로 묶어
+    // 굵기 값이 빠지면 Light가 Medium으로 바뀌었다)
     const family = variant?.family;
     const font = singleFontFamily(family ? cssFamily(family) : value);
     if (!font || doc.settings.readOnly) return;
@@ -1388,15 +1387,35 @@
     if (!variant && window.MGNotes?.execFormat("fontName", font)) { reflectFormat(); return; }
     const style = element => {
       element.style.fontFamily = font;
+      if (!variant) return;
       element.style.fontWeight = variant.weight;
       if (variant.face) element.dataset.fontFace = variant.face;
     };
     if (variant && window.MGNotes?.formatSelection(style)) { reflectFormat(); return; }
     const range = restoreRange();
-    if (range.collapsed) {
+    const blank = range.collapsed && blankSizeBlock(range);
+    if (blank) {
+      // 빈 줄: 그 줄에 글꼴을 주어 이어 치는 글이 이 글꼴로 나온다(글자 크기와 같은 방식)
+      record();
+      style(blank);
+      for (const child of blank.querySelectorAll("[style],font[face]")) {
+        child.style.removeProperty("font-family");
+        child.style.removeProperty("font-weight");
+        if (child.tagName === "FONT") child.removeAttribute("face");
+        delete child.dataset.fontFace;
+      }
+      if (!variant) { blank.style.removeProperty("font-weight"); delete blank.dataset.fontFace; }
+      rememberRange();
+      commit();
+    } else if (range.collapsed && !variant && editor.textContent.trim()) {
+      // 글 가운데 커서: 문서 전체 기본 글꼴을 바꾸지 않고 이어서 치는 글에만 준다(2.6.29까지는 문서 기본만 바뀌어
+      // 커서가 있던 글자 덩이의 글꼴(붙여 넣은 Medium 등)이 그대로 이어졌다)
+      exec("fontName", font);
+    } else if (range.collapsed) {
       record();
       doc.settings.font = font;
       if (variant) doc.settings.fontWeight = variant.weight;
+      else delete doc.settings.fontWeight;
       renderPage();
       commit();
     } else if (variant) {
@@ -2648,7 +2667,11 @@
     selbar.style.maxWidth = `${availableWidth}px`;
     selbar.classList.toggle("two-rows", availableWidth < 404);
     // 좁은 창(휴대폰 등)에서는 글꼴·크기 칸을 빼고, 위 도구 줄의 글꼴·크기를 쓴다
-    selbar.classList.toggle("no-type", availableWidth < 640);
+    // 2.6.30: 글꼴 칸이 넓어져(굵기 이름까지 보이게) 한 줄에 다 안 들어가면 두 줄로 접히지 않게 글꼴·크기 칸을 뺀다
+    selbar.classList.remove("no-type");
+    const typeGroup = selbar.querySelector(".selbar-type"), lastGroup = selbar.lastElementChild;
+    const wrapped = !!typeGroup && !!lastGroup && Math.abs(lastGroup.offsetTop - typeGroup.offsetTop) > 4;
+    selbar.classList.toggle("no-type", availableWidth < 640 || wrapped);
     if (!selbar.classList.contains("no-type")) { window.MGFontPicker?.refresh(); selbarSizeReflect(r); }
     reflectMark();
     for (const [cmd, act] of [["bold", "bold"], ["italic", "italic"], ["underline", "underline"], ["strikeThrough", "strike"]]) selbar.querySelector(`[data-action="${act}"]`)?.setAttribute("aria-pressed", document.queryCommandState(cmd));
@@ -3816,7 +3839,12 @@
       group("최근 쓴 글꼴", recent.map((css) => opt(css, labelOf(css)))) +
       group("기본 제공 글꼴", (window.MGBundledFonts?.choices || []).map(name => '<option value="'+esc(cssFamily(name))+'">'+esc(name)+'</option>')) +
       group("추가한 글꼴", [...new Set(window.MGFonts?.families() || [])].map((name) => opt(cssFamily(name), name))) +
-      group("추천", fontCatalog.picks.map((f) => opt(f.css, f.label))) +
+      group("추천", fontCatalog.picks.flatMap((f) => {
+        // 2.6.30: KoPub은 이 기기에 깔린 굵기별 글꼴(KoPubWorld바탕체 Light·Medium·Bold)을 각각 넣는다
+        const kopub = /^"KoPub (바탕|돋움)"$/.exec(f.css);
+        if (!kopub) return [opt(f.css, f.label)];
+        return (window.MGFonts?.koPubCuts?.() || []).filter((name) => name.includes(kopub[1] + "체 ")).map((name) => opt(cssFamily(name), name));
+      })) +
       group(`한글 글꼴 (${fontCatalog.ko.length})`, fontCatalog.ko.map((n) => opt(cssFamily(n), KO_NAMES[n] || n))) +
       group(`영문 글꼴 (${fontCatalog.en.length})`, fontCatalog.en.map((n) => opt(cssFamily(n), n)));
     if (cur && ![...sel.options].some((option) => option.value === cur)) {

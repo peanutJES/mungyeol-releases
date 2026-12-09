@@ -886,7 +886,11 @@ class Builder {
     if (st["font-size"]) { const v = cssFontSize(st["font-size"], parent.size, this.s.baseSize); if (v) c.size = clamp(v, 1, 4096); }
     if (st["font-family"]) c.face = faceOf(st["font-family"]) || c.face;
     const exactFace = node.attrs["data-font-face"]?.trim();
-    const hasExactFace = exactFace && exactFace.length <= 255 && !/[\u0000-\u001f\u007f]/.test(exactFace);
+    // 2.6.30: 글꼴을 바꾸면 크로미엄이 같은 덩이의 font-family만 고치고 data-font-face는 남길 수 있다.
+    // 그 덩이의 글꼴과 다른 이름이면 옛 이름이라 쓰지 않는다(화면은 Bold인데 한글에는 Light로 저장되던 문제)
+    const ownFace = st["font-family"] ? faceOf(st["font-family"]) : null;
+    const hasExactFace = exactFace && exactFace.length <= 255 && !/[\u0000-\u001f\u007f]/.test(exactFace) &&
+      (!ownFace || [exactFace, hwpxFont.baseFamily(exactFace)].some(name => name.toLowerCase() === ownFace.toLowerCase()));
     if (hasExactFace) c.face = exactFace;
     if (c.face !== parent.face) c.exactWeight = false;
     if (st.color) { const v = cssColor(st.color); if (v && v !== "none") c.color = v; }

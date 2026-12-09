@@ -24,11 +24,12 @@
   function catalog(select) {
     const entries = new Map();
     const options = [...select.options];
-    for (const name of ["KoPub 바탕", "KoPub 돋움", "Pretendard"]) {
-      if (window.MGFonts?.weightsFor(name).length) options.push(new Option(name, `"${name}"`));
-    }
+    // 2.6.30: KoPub은 묶음 이름(KoPub 바탕) 대신 굵기마다 한 글꼴(KoPubWorld바탕체 Light·Medium·Bold)로 보인다
+    if (window.MGFonts?.weightsFor("Pretendard").length) options.push(new Option("Pretendard", '"Pretendard"'));
+    const grouped = /^KoPub(World)?\s*(바탕|돋움|Batang|Dotum)체?$/i;
     for (const option of options) {
       if (!option.value) continue;
+      if (grouped.test(unquote(option.value)) && option.value !== select.value) continue;
       const id = familyKey(option.value);
       const group = option.parentElement?.label || "";
       const flags = [group === "최근 쓴 글꼴" ? "recent" : group === "추천" ? "recommended" : "local"];
