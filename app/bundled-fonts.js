@@ -4,7 +4,7 @@
   const faceFiles = new Map(), failed = new Set(), families = new Map(), choices = [], faces = [];
   const groups = ["KoPub", "KoPubWorld"];
   const styles = [["바탕", "Batang"], ["돋움", "Dotum"]];
-  const weights = [["Light", "라이트", "100 349"], ["Medium", "미디움", "350 549"], ["Bold", "볼드", "550 1000"]];
+  const weights = [["Light", "라이트", "100 449"], ["Medium", "미디움", "450 549"], ["Bold", "볼드", "550 1000"]];
   const key = name => String(name).trim().replace(/^["']|["']$/g,"").toLowerCase();
   function register(names, filename, weight, format) {
     const url = new URL("bundled-fonts/" + encodeURIComponent(filename), document.baseURI).href;

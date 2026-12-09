@@ -375,7 +375,9 @@
     for (const edition of ["KoPubWorld", "KoPub"]) for (const [ko, en] of KOPUB_SCRIPTS) for (const cut of KOPUB_CUTS)
       wanted.push({name: `${edition}${ko}체 ${cut}`, src: `local("${edition}${en}${cut}"), local("${edition}${en} ${cut}"), local("${edition}${ko}체 ${cut}")`});
     const found = await Promise.all(wanted.map(({src}) => new FontFace("mg-kopub-probe", src).load().then(() => true, () => false)));
-    koPubCuts = wanted.filter((_, i) => found[i]).map(({name}) => name);
+    // 안드로이드·웹은 앱에 실어 둔 KoPub을 쓴다(기기에 깔린 글꼴을 찾는 local()로는 안 보인다)
+    const bundled = window.MGBundledFonts;
+    koPubCuts = wanted.filter((entry, i) => found[i] || bundled?.has(entry.name)).map(({name}) => name);
     if (koPubCuts.length) MG.refreshFontChoices?.();
   })().catch(() => {});
   // 묶음 이름(KoPub 바탕, KoPubWorld바탕체 등)과 굵기 → 굵기별 글꼴 이름
@@ -385,7 +387,8 @@
     if (!hit) return null;
     const dotum = /돋움|dotum/i.test(hit[2]);
     const script = dotum ? "돋움체" : "바탕체";
-    const cut = weight < 350 ? "Light" : weight < 550 ? "Medium" : "Bold";
+    // 2.6.31: 보통 굵기(400)는 Light로 본다(문결 기본 글꼴은 KoPub 바탕 Light). Medium은 500처럼 굵기를 따로 준 글자만
+    const cut = weight < 450 ? "Light" : weight < 550 ? "Medium" : "Bold";
     let edition = hit[1] ? "KoPubWorld" : "KoPub";
     // 문결이 쓰던 'KoPub 바탕'·'KoPub 돋움'은 두 판을 다 가리키던 이름이라 이 기기에 깔린 판을 고른다
     if (/^KoPub (바탕|돋움)$/.test(String(name).trim())) {
@@ -444,6 +447,9 @@
     } catch {}
     if (turn === MG.doc.turn) noteAliases(turn);
     promptMissing(turn);
+    // 2.6.31: 커서가 아직 문서에 없으면 글꼴 칸에 문서 기본 글꼴(굵기별 이름)을 보인다(열 때 잡아 둔 묶음 이름이나 목록 첫 글꼴이 남아 있었다)
+    const sel = getSelection();
+    if (turn === MG.doc.turn && !(sel?.rangeCount && MG.editor.contains(sel.anchorNode))) MG.reflectFontFamily?.(getComputedStyle(MG.editor).fontFamily);
     window.MGFontPicker?.refresh(); // 연 문서의 글꼴로 서식 줄 글꼴 칸을 맞춘다(예전에는 커서를 옮기기 전까지 빈칸·엉뚱한 이름)
   }
   async function importFonts() {

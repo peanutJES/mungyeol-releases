@@ -335,7 +335,8 @@ function nativeFont(face, cssWeight, bold, exactWeight) {
   }
   const ko = kopub.exec(base);
   if (ko && !named) {
-    const cut = cssWeight == null ? "Medium" : cssWeight < 350 ? "Light" : cssWeight < 550 ? "Medium" : "Bold";
+    // 2.6.31: 굵기를 따로 주지 않은 글자와 보통 굵기(400)는 Light(문결 기본 글꼴 KoPub 바탕 Light와 같게)
+    const cut = cssWeight == null || cssWeight < 450 ? "Light" : cssWeight < 550 ? "Medium" : "Bold";
     const family = /^kopubworld$/i.test(ko[1]) ? "KoPubWorld" : "KoPub";
     return {face:family + (/바탕|batang/i.test(ko[2]) ? "바탕체 " : "돋움체 ") + cut, bold:!!bold && cssWeight == null};
   }

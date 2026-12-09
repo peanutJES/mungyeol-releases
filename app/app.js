@@ -646,7 +646,7 @@
 
   function normalizeSettings(v) {
     const s = defaults();
-    // 새 문서는 바탕(KoPub 바탕) 10pt로 시작한다
+    // 새 문서는 바탕(KoPub 바탕) 10pt로 시작한다. 보통 굵기라 문서를 열 때 KoPub 바탕 Light로 정해진다(fonts.js, 2.6.31)
     if (!v || typeof v !== "object") {
       const fresh = { ...s, font: NEW_DOC_FONT, baseSize: 10 };
       // 저장되지 않는 표시: 이 기기에 KoPub 바탕이 없으면 글꼴 없음 창 대신 있는 바탕 글꼴로 조용히 바꾼다(fonts.js)
@@ -1393,6 +1393,12 @@
     };
     if (variant && window.MGNotes?.formatSelection(style)) { reflectFormat(); return; }
     const range = restoreRange();
+    if (coversDocument(range)) {
+      // 2.6.31: 글 전체를 고르고 바꾼 글꼴은 문서 기본 글꼴도 된다(새 문단·'본문'도 그 글꼴로)
+      doc.settings.font = font;
+      delete doc.settings.fontWeight;
+      renderPage();
+    }
     const blank = range.collapsed && blankSizeBlock(range);
     if (blank) {
       // 빈 줄: 그 줄에 글꼴을 주어 이어 치는 글이 이 글꼴로 나온다(글자 크기와 같은 방식)
@@ -1521,17 +1527,54 @@
     const st = STYLES.find((s) => s.id === id);
     if (!st) return;
     const r = restoreRange();
-    document.execCommand("formatBlock", false, st.tag);
+    // 2.6.31: 여러 문단을 고르고 스타일을 바꾸면 브라우저의 formatBlock이 문단들을 한 덩이(줄 바꿈 <br>)로 합쳤다.
+    // 고른 문단마다 태그만 바꿔 넣는다(인용 안 문단처럼 짜임이 얽힌 경우만 예전처럼 formatBlock).
+    const picked = (range) => [...editor.querySelectorAll("p,h1,h2,h3,h4,h5,h6,blockquote")].filter((n) => (range.collapsed ? n.contains(range.startContainer) || n === getBlock(range.startContainer) : range.intersectsNode(n)));
+    const leaves = picked(r).filter((n) => !n.querySelector("p,h1,h2,h3,h4,h5,h6,blockquote") && !n.closest('[contenteditable="false"]'));
+    const tag = st.tag.toUpperCase();
+    if (leaves.length && leaves.every((n) => n === n.closest("blockquote") || !n.parentElement.closest("blockquote"))) {
+      const saved = caretOffsets();
+      for (const n of leaves) {
+        if (n.tagName === tag) continue;
+        const next = document.createElement(st.tag);
+        for (const attr of n.attributes) next.setAttribute(attr.name, attr.value);
+        next.append(...n.childNodes);
+        n.replaceWith(next);
+      }
+      setCaret(saved);
+    } else document.execCommand("formatBlock", false, st.tag);
     const sel = activeRange() || r;
-    const blocks = [...editor.querySelectorAll("p,h1,h2,h3,h4,h5,h6,blockquote")].filter((n) => (sel.collapsed ? n.contains(sel.startContainer) || n === getBlock(sel.startContainer) : sel.intersectsNode(n)));
+    const blocks = picked(sel);
     for (const n of blocks) {
       n.classList.remove(...STYLE_CLASSES, ...[...n.classList].filter((c) => c.startsWith("doc-style-")));
       if (st.cls) n.classList.add(st.cls);
       if (!n.className) n.removeAttribute("class");
+      if (id === "body") plainBodyFont(n);
     }
     rememberRange();
     changed();
     reflectFormat();
+  }
+  // 2.6.31: '본문'을 고르면 그 문단 글자에 따로 준 글꼴(붙여 넣은 Medium 등)을 지워 문서 기본 글꼴(KoPub 바탕 Light)로 돌린다.
+  // 2.6.30까지는 문단 모양만 바꾸고 글꼴은 남겨 '본문'을 골라도 Medium 그대로였다. 진하게·크기·색은 그대로 둔다.
+  function plainBodyFont(block) {
+    for (const el of [block, ...block.querySelectorAll("[style],font[face],[data-font-face]")]) {
+      if (el.closest('[contenteditable="false"],.inline-note,[data-note-html]') && el !== block) continue;
+      el.style.removeProperty("font-family");
+      const weight = el.style.fontWeight;
+      if (weight && weight !== "bold" && weight !== "bolder" && !(Number(weight) >= 600)) el.style.removeProperty("font-weight");
+      if (!el.getAttribute("style")) el.removeAttribute("style");
+      if (el.tagName === "FONT") el.removeAttribute("face");
+      delete el.dataset.fontFace;
+    }
+  }
+  // 문서 글 전체를 고른 상태인가(앞뒤에 빈칸만 남음)
+  function coversDocument(range) {
+    if (!range || range.collapsed || !editor.contains(range.commonAncestorContainer)) return false;
+    const before = document.createRange(), after = document.createRange();
+    before.setStart(editor, 0); before.setEnd(range.startContainer, range.startOffset);
+    after.setStart(range.endContainer, range.endOffset); after.setEnd(editor, editor.childNodes.length);
+    return !before.toString().trim() && !after.toString().trim() && !!range.toString().trim();
   }
   function blankSizeBlock(range) {
     const block = getBlock(range.startContainer);
@@ -3874,8 +3917,10 @@
     const width = (f) => { ctx.font = `32px ${f}`; return ctx.measureText(probe).width; };
     const m1 = width("monospace"), m2 = width("serif");
     const ok = probes.filter((f) => width(`${f.css}, monospace`) !== m1 || width(`${f.css}, serif`) !== m2);
-    fontCatalog.picks = ok.length ? ok : FONTS;
-    defaultFont = ok.some((f) => f.label === "KoPub 바탕") ? '"KoPub 바탕"' : '"Batang"';
+    // 안드로이드·웹은 KoPub을 앱에 실어 두어 위 점검에서 빠진다. 추천에도 넣는다(2.6.30까지 추천 칸에 Georgia·Arial만 보였다)
+    const bundledPicks = FONTS.filter((f) => window.MGBundledFonts?.has(f.css));
+    fontCatalog.picks = ok.length || bundledPicks.length ? FONTS.filter((f) => ok.includes(f) || bundledPicks.includes(f)) : FONTS;
+    defaultFont = ok.some((f) => f.label === "KoPub 바탕") || window.MGBundledFonts?.has("KoPub 바탕") ? '"KoPub 바탕"' : '"Batang"';
     // 이 PC에 설치된 글꼴(세로쓰기용 @글꼴·산돌고딕 굵기별 이름·추천에 이미 있는 것은 뺀다)
     try {
       if (window.queryLocalFonts) {
@@ -3956,7 +4001,7 @@
     tablePicker, insertChart, shapeMenu, insertNote, insertLink, insertFormula, insertSymbol, insertImage, renumberNotes, pageBreak, privacyCheck, proofList, notesList,
     undo, redo, commit, record, history, settle,
     runAI, openAISetup, modelStorageRow, loadAIStatus, renderMarkdownLite, menus, actions, welcome, loadDocument, placeSelbar, hideSelbar,
-    refreshFontChoices: fillFontSelect, applyFontChoice, objectFontSelection, setObjectFont, pickedCells, inPickedCells,
+    refreshFontChoices: fillFontSelect, reflectFontFamily, applyFontChoice, objectFontSelection, setObjectFont, pickedCells, inPickedCells,
   };
   window.__mg = window.MG;
   const startApp = () => start().catch((err) => { console.error(err); toast(err.message || "시작하지 못했어요.", "warn"); });
