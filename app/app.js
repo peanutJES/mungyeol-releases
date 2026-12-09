@@ -2645,6 +2645,7 @@
       <button type="button" data-action="comment" title="메모">${icon("note")}</button>
       <button type="button" class="selbar-text" data-action="selbar-dict" title="한국어 사전에서 찾기 (${shortcutLabel("Ctrl+Shift+D")})" aria-label="한국어 사전">사전</button>
       <button type="button" class="selbar-text" data-action="selbar-proof" title="고른 글 맞춤법·띄어쓰기 검사" aria-label="맞춤법 검사">맞춤법</button>
+      <button type="button" class="selbar-text" data-action="selbar-read" title="고른 글 읽어 주기" aria-label="고른 글 읽어 주기">읽기</button>
       <span class="sep"></span>
       <button type="button" class="ai-btn" data-action="menu-ai-selection" title="AI에게 맡기기">${icon("sparkles")}AI</button></span>`;
   }
@@ -2698,7 +2699,7 @@
     if (!selbar.hidden && selbar.contains(document.activeElement) && document.activeElement !== document.body) return;
     if (selbar.hidden && (selPointerDown || selShiftDown)) return;
     const r = activeRange();
-    if (!r || r.collapsed || sheet.open || !r.toString().trim() || window.MGObjects?.selected) { hideSelbar(); return; }
+    if (!r || r.collapsed || sheet.open || !r.toString().trim() || window.MGObjects?.selected || document.body.classList.contains("read-picking") || document.querySelector(".read-scope:not([hidden])")) { hideSelbar(); return; }
     const rects = [...r.getClientRects()].filter((x) => x.width || x.height);
     if (!rects.length) { hideSelbar(); return; }
     const first = scaledEditorRect(rects[0]), last = scaledEditorRect(rects[rects.length - 1]);
@@ -3538,6 +3539,7 @@
     proof: proofList,
     "selbar-dict": () => { hideSelbar(); if (window.MGDictionary) window.MGDictionary.open(); else toast("사전을 불러오지 못했어요.", "warn"); },
     "selbar-proof": () => { hideSelbar(); selbarProof(); },
+    "selbar-read": () => { const r = activeRange() || ui.lastRange; if (r) selectRange(r); hideSelbar(); if (window.MGRead) window.MGRead.readSelection(); else toast("읽어 주기를 불러오지 못했어요.", "warn"); },
     privacy: privacyCheck,
     comments: notesList,
     "zoom-in": () => setZoom(ui.zoom + 10),

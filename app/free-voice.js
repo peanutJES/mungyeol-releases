@@ -2,7 +2,9 @@
 // 무료 AI 목소리: Supertone의 Supertonic 3(코드 MIT, 모델 OpenRAIL-M)을 브라우저·안드로이드 WebView 안에서 돌린다.
 // 실행기는 onnxruntime-web(MIT, WASM). 모델·실행기 파일은 처음 한 번 받아 이 브라우저(앱)의 저장소(Cache Storage)에 두고,
 // 그 뒤로는 인터넷 없이 이 기기 안에서 읽는다. 데스크톱 supertonic.js와 같은 계산을 한다.
-// opts.download(url, onBytes) → Promise<Blob> 를 주면 그것으로 받는다(안드로이드는 앱이 대신 받는다).
+// opts.download(url, onBytes, signal) → Promise<Blob> 를 주면 그것으로 받는다.
+// opts.store 를 주면(2.6.32 안드로이드) 파일을 앱이 직접 받아 앱 저장소에 두고, 여기서는 store.url(이름)으로 읽기만 한다:
+//   { has(name) → 크기|0, space() → { enough }, download(name, url, onBytes) → { ok }, cancel(), clear(), url(name) }
 window.createMungyeolFreeVoice = function createMungyeolFreeVoice(opts = {}) {
   const HF = "https://huggingface.co/supertone-oss-archive/supertonic-3/resolve/aafc6e32416a594460b32413efc49d7fe4ce6d46/";
   const ORT_WASM = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort-wasm-simd-threaded.wasm";
@@ -27,7 +29,8 @@ window.createMungyeolFreeVoice = function createMungyeolFreeVoice(opts = {}) {
   const ortModule = opts.ortModule || "vendor/ort/ort-wasm-simd-threaded.mjs";
   const keyOf = (name) => new URL(`/__mungyeol-free-voice/${name}`, location.href).href;
   const fail = (message, code = "free_voice") => Object.assign(new Error(message), { code });
-  let engine = null, loading = null, installing = null, queue = Promise.resolve(), generation = 0;
+  const store = opts.store || null;
+  let engine = null, loading = null, installing = null, queue = Promise.resolve(), generation = 0, stopInstall = null;
 
   function ready() {
     try { return localStorage.getItem(READY) === VERSION; } catch { return false; }
@@ -36,8 +39,8 @@ window.createMungyeolFreeVoice = function createMungyeolFreeVoice(opts = {}) {
     if (!window.caches) throw fail("이 브라우저는 모델을 보관할 저장소를 쓸 수 없어요.", "storage");
     return caches.open(CACHE);
   }
-  async function plainDownload(url, onBytes) {
-    const res = await fetch(url, { credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer" });
+  async function plainDownload(url, onBytes, signal) {
+    const res = await fetch(url, { credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer", signal });
     if (!res.ok) throw fail(`모델 파일을 받지 못했어요(HTTP ${res.status}).`, "http");
     if (!res.body?.getReader) { const b = await res.blob(); onBytes(b.size); return b; }
     const reader = res.body.getReader();
@@ -56,28 +59,51 @@ window.createMungyeolFreeVoice = function createMungyeolFreeVoice(opts = {}) {
   function install(onProgress = () => {}) {
     if (ready()) return Promise.resolve({ ok: true });
     if (installing) return installing;
+    const abort = typeof AbortController === "function" ? new AbortController() : null;
+    let stopped = false;
+    stopInstall = () => { stopped = true; abort?.abort(); store?.cancel?.(); };
+    const checkStop = () => { if (stopped) throw fail("받기를 멈췄어요.", "cancelled"); };
     installing = (async () => {
-      try { await navigator.storage?.persist?.(); } catch { /* 브라우저가 거절해도 계속 */ }
-      const box = await cache();
       let bytes = 0;
       const report = (i) => onProgress({ done: i, total: FILES.length, mb: Math.round(bytes / 1048576) });
-      for (let i = 0; i < FILES.length; i++) {
-        report(i);
-        const key = keyOf(FILES[i].name);
-        const have = await box.match(key);
-        if (have) { bytes += Number(have.headers.get("x-size")) || 0; continue; }
-        let last = 0;
-        const blob = await download(FILES[i].url, (n) => { bytes += n; if (bytes - last > 4 << 20) { last = bytes; report(i); } });
-        await box.put(key, new Response(blob, { headers: { "content-type": "application/octet-stream", "x-size": String(blob.size) } }));
+      if (store) {
+        const space = await Promise.resolve(store.space?.()).catch(() => null);
+        if (space && space.enough === false) throw fail(`저장 공간이 모자라요. 약 ${SIZE_MB}MB를 비운 뒤 다시 받아 주세요.`, "storage");
+        for (let i = 0; i < FILES.length; i++) {
+          checkStop();
+          report(i);
+          const size = await store.has(FILES[i].name);
+          if (size) { bytes += size; continue; }
+          let last = 0;
+          await store.download(FILES[i].name, FILES[i].url, (n) => { bytes += n; if (bytes - last > 2 << 20) { last = bytes; report(i); } });
+          checkStop();
+        }
+      } else {
+        try { await navigator.storage?.persist?.(); } catch { /* 브라우저가 거절해도 계속 */ }
+        const box = await cache();
+        for (let i = 0; i < FILES.length; i++) {
+          checkStop();
+          report(i);
+          const key = keyOf(FILES[i].name);
+          const have = await box.match(key);
+          if (have) { bytes += Number(have.headers.get("x-size")) || 0; continue; }
+          let last = 0;
+          const blob = await download(FILES[i].url, (n) => { bytes += n; if (bytes - last > 4 << 20) { last = bytes; report(i); } }, abort?.signal);
+          checkStop();
+          await box.put(key, new Response(blob, { headers: { "content-type": "application/octet-stream", "x-size": String(blob.size) } }));
+        }
       }
       try { localStorage.setItem(READY, VERSION); } catch { throw fail("브라우저 저장소에 기록하지 못했어요.", "storage"); }
       report(FILES.length);
       return { ok: true };
-    })().catch((e) => ({ ok: false, error: e?.code === "QuotaExceededError" || e?.name === "QuotaExceededError"
-      ? "저장 공간이 모자라 모델을 받지 못했어요(약 410MB 필요)." : e?.message || "모델을 받지 못했어요. 인터넷 연결을 확인해 주세요." }))
-      .finally(() => { installing = null; });
+    })().catch((e) => stopped || e?.code === "cancelled" || e?.name === "AbortError"
+      ? { ok: false, cancelled: true, error: "받기를 멈췄어요. 다시 받으면 받은 데부터 이어서 받아요." }
+      : { ok: false, error: e?.code === "QuotaExceededError" || e?.name === "QuotaExceededError"
+        ? `저장 공간이 모자라 모델을 받지 못했어요(약 ${SIZE_MB}MB 필요).` : e?.message || "모델을 받지 못했어요. 인터넷 연결을 확인해 주세요." })
+      .finally(() => { installing = null; stopInstall = null; });
     return installing;
   }
+  function cancelInstall() { stopInstall?.(); }
 
   async function remove() {
     if (installing) return { ok: false, error: "받는 중에는 지울 수 없어요." };
@@ -85,7 +111,10 @@ window.createMungyeolFreeVoice = function createMungyeolFreeVoice(opts = {}) {
     const e = engine; engine = null; loading = null;
     for (const s of e ? [e.dp, e.te, e.ve, e.voc] : []) { try { await s?.release?.(); } catch { /* 이미 놓음 */ } }
     try { localStorage.removeItem(READY); } catch { /* 없음 */ }
-    try { if (window.caches) await caches.delete(CACHE); } catch { return { ok: false, error: "모델을 지우지 못했어요." }; }
+    try {
+      if (store) { const r = await store.clear(); if (r && r.ok === false) throw new Error(r.error); }
+      if (window.caches) await caches.delete(CACHE);
+    } catch { return { ok: false, error: "모델을 지우지 못했어요." }; }
     return { ok: true };
   }
 
@@ -100,8 +129,11 @@ window.createMungyeolFreeVoice = function createMungyeolFreeVoice(opts = {}) {
     });
   }
   async function bytesOf(box, name) {
-    const r = await box.match(keyOf(name));
-    if (!r) throw fail("받아 둔 모델 파일이 지워졌어요. 다시 받아 주세요.", "setup");
+    const r = store ? await fetch(store.url(name), { cache: "no-store" }).catch(() => null) : await box.match(keyOf(name));
+    if (!r || (store && !r.ok)) {
+      try { localStorage.removeItem(READY); } catch { /* 없음 */ }
+      throw fail("받아 둔 모델 파일이 지워졌어요. 다시 받아 주세요.", "setup");
+    }
     return r.arrayBuffer();
   }
   async function load() {
@@ -109,7 +141,7 @@ window.createMungyeolFreeVoice = function createMungyeolFreeVoice(opts = {}) {
     if (loading) return loading;
     loading = (async () => {
       if (!ready()) throw fail("무료 AI 목소리 모델을 먼저 받아 주세요.", "setup");
-      const box = await cache();
+      const box = store ? null : await cache();
       const ort = await loadOrt();
       ort.env.wasm.numThreads = window.crossOriginIsolated ? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)) : 1;
       ort.env.wasm.proxy = false;
@@ -217,5 +249,5 @@ window.createMungyeolFreeVoice = function createMungyeolFreeVoice(opts = {}) {
     queue = job.catch(() => {});
     return job.catch((e) => ({ ok: false, code: e?.code, error: e?.message || "무료 AI 목소리로 읽지 못했어요." }));
   }
-  return Object.freeze({ VOICES, SIZE_MB, ready, install, remove, synthesize, cancel: () => { generation++; } });
+  return Object.freeze({ VOICES, SIZE_MB, ready, install, cancelInstall, installing: () => Boolean(installing), remove, synthesize, cancel: () => { generation++; } });
 };

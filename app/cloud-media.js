@@ -153,5 +153,6 @@ window.createMungyeolCloudMedia = function createMungyeolCloudMedia(call, reques
 
   return Object.freeze({ image, imageModels, speech: Object.freeze({ settings: speechSettings,
     save: saveSpeech, synthesize, cancel: () => { free?.cancel(); return Promise.all([...speechInFlight].map(cancel)); },
-    ...(free ? { installFree: () => free.install(p => installListener?.(p)), removeFree: () => free.remove(), onInstallProgress: fn => { installListener = fn; } } : {}) }) });
+    ...(free ? { installFree: () => free.install(p => installListener?.(p)), cancelInstall: () => free.cancelInstall?.(), installingFree: () => free.installing?.() || false,
+      removeFree: () => free.remove(), onInstallProgress: fn => { installListener = fn; } } : {}) }) });
 };
