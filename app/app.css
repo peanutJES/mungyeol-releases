@@ -349,6 +349,8 @@ body:not(.v-edges) .area-mark { display: none; }
   column-gap: 10mm;
 }
 .editor::selection, .editor *::selection { background: rgba(0, 113, 227, 0.22); }
+/* 2.6.34: <b>·<strong>은 한글 저장처럼 늘 굵게. 'bolder'는 Light(300) 문단 안에서 400이 되어 화면에서 굵게 보이지 않았다 */
+.editor b, .editor strong { font-weight: 700; }
 [data-hwp-ink="outline"] { font-synthesis-weight: none; -webkit-text-stroke: .02em currentColor; }
 [data-hwp-ink="normal"] { font-synthesis-weight: auto; -webkit-text-stroke: 0; }
 @media screen {

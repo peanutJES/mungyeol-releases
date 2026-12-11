@@ -125,12 +125,14 @@
     else if (replace && !editor.contains(replace)) { const spot = document.createElement("div"); placeAfterCaret(spot); replace = spot; }
     if (replace) {
       const t = document.createElement("template");
-      t.innerHTML = tag(MG.sanitize ? MG.sanitize(html) : html);
+      const near = replace.previousElementSibling || replace.nextElementSibling;
+      t.innerHTML = tag(MG.sanitize ? MG.sanitize(MG.adoptStyle && near ? MG.adoptStyle(html, near) : html) : html);
       const nodes = [...t.content.childNodes];
       replace.replaceWith(...nodes);
+      MG.settleAdopted?.();
       const last = nodes.filter((n) => n.nodeType === 1).at(-1);
       if (last) { const r = document.createRange(); r.selectNodeContents(last); r.collapse(false); MG.selectRange(r); }
-    } else { MG.restoreRange(); MG.insertHTML(tag(html)); }
+    } else { MG.restoreRange(); MG.insertHTML(tag(MG.adoptStyle ? MG.adoptStyle(html, MG.activeRange()) : html)); MG.settleAdopted?.(); }
     MG.commit();
     settleEffects();
     const first = editor.querySelector(".mg-ai-in");

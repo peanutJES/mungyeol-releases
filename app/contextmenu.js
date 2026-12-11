@@ -59,7 +59,7 @@
     }
     return false;
   }
-  function preparePaste(raw, { inline = false, destFamily = "" } = {}) {
+  function preparePaste(raw, { inline = false, destFamily = "", dest = null } = {}) {
     let html = String(raw || "");
     const s = html.indexOf("<!--StartFragment-->"), e = html.lastIndexOf("<!--EndFragment-->");
     if (s >= 0 && e > s) html = html.slice(s + 20, e);
@@ -133,7 +133,9 @@
     }
     // KoPub은 붙일 자리 글꼴의 판(KoPubWorld·KoPub)과 굵기별 이름에 맞춘다(같은 글씨인데 굵기가 달라 보였다)
     window.MGFonts?.matchKoPub?.(root, destFamily);
-    return tpl.innerHTML;
+    // 2.6.34: 문단째 들어가는 글에서 글꼴이 없는 문단은 붙일 자리의 글자 모양으로(편집기 기본 글꼴 → 저장하면 맑은 고딕으로 들어갔다).
+    // 문단 가운데에 여러 문단을 붙여도 문단째 들어가므로 똑같이 맞춘다
+    return dest && MG.adoptStyle ? MG.adoptStyle(tpl.innerHTML, dest) : tpl.innerHTML;
   }
   // 문단 맨 앞 빈칸 상자(.hwp-word, 줄 안 바꿈)에 글이 들어가면 그 글은 줄을 바꾸지 않고 쪽 밖으로 나갔다(2026-12-11 사용자 화면).
   // 상자에는 빈칸만 남기고 들어온 글은 상자 밖으로 옮긴다. 커서는 같은 글자 자리에 둔다
@@ -223,7 +225,7 @@
     const block = MG.getBlock(start);
     const inline = !!block && /\S/.test(block.textContent.replace(new RegExp(MARK, "g"), ""));
     const destFamily = getComputedStyle(start.parentElement || editor).fontFamily;
-    if (mode === "match") insertMatched(cleanText(clip.text)); else insertRich(clip, { inline, destFamily });
+    if (mode === "match") insertMatched(cleanText(clip.text)); else { insertRich(clip, { inline, destFamily, dest: start }); MG.settleAdopted?.(); }
     const end = marker();
     const r2 = MG.activeRange();
     if (r2) { r2.collapse(false); r2.insertNode(end); }

@@ -234,6 +234,112 @@
     return ok;
   }
   function insertHTML(html) { return exec("insertHTML", html); }
+  // 2.6.34: 글자 모양이 없는 문단(AI 답·웹 글)을 문단째 넣으면 편집기 기본 글꼴로 들어갔다. 한글로 저장하면 문서 기본 스타일
+  // 글꼴(맑은 고딕 등)로 적혀, 본문(KoPubWorld바탕체 Light)과 글꼴·굵기가 달랐고 같은 줄의 영문만 굵어 보였다(2026-12-11, 윈도우).
+  // 넣을 자리의 글자 모양을 글꼴이 정해지지 않은 문단에 채운다. 자리에도 정해진 글꼴이 없으면(새 문서 등) 그대로 둔다
+  const ADOPT_LEAF = /^(P|DIV|LI|BLOCKQUOTE|TD|TH|PRE|H[1-6])$/;
+  const ADOPT_INNER = /^(P|DIV|LI|BLOCKQUOTE|TABLE|UL|OL|PRE|H[1-6])$/;
+  const ADOPT_PROPS = ["font-stretch", "letter-spacing", "word-spacing", "font-kerning", "--hwp-font-space", "color"];
+  function adoptSource(at) {
+    let node = at;
+    if (at && typeof at.startContainer !== "undefined") {
+      node = at.startContainer;
+      if (node.nodeType === 1) node = node.childNodes[at.startOffset - 1] || node.childNodes[at.startOffset] || node;
+    }
+    if (node?.nodeType === 3) node = node.parentElement;
+    if (node?.classList?.contains("mg-temp")) node = node.parentElement; // 붙이기 자리 표지
+    if (node?.nodeType !== 1 || node === editor || !editor.contains(node)) return null;
+    // 문단 자체를 가리키면 그 문단의 마지막 글자 자리(빈 줄이면 문단)
+    if (ADOPT_LEAF.test(node.tagName)) {
+      const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      let last = null;
+      for (let t = walk.nextNode(); t; t = walk.nextNode()) if (/\S/.test(t.data)) last = t;
+      if (last) node = last.parentElement;
+    }
+    return node;
+  }
+  // 크로미엄은 넣는 글의 글자 모양 가운데 넣을 자리와 같은 값(굵기 등)을 지운다. 빈 줄을 문단째 바꾸면 그 자리가 사라져
+  // 지운 값이 편집기 기본값(굵기 400)으로 돌아갔다 → 넣은 뒤 표시(data-mg-adopt)한 문단에 다시 채운다(settleAdopted)
+  let adopted = null;
+  function settleAdopted() {
+    const els = [...editor.querySelectorAll("[data-mg-adopt]")];
+    for (const el of els) {
+      el.removeAttribute("data-mg-adopt");
+      if (!adopted) continue;
+      const heading = /^H[1-6]$/.test(el.tagName);
+      if (!el.style.fontFamily) el.style.setProperty("font-family", adopted.char["font-family"]);
+      if (heading) continue;
+      for (const [prop, v] of Object.entries(adopted.char)) if (!el.style.getPropertyValue(prop)) el.style.setProperty(prop, v);
+      if (adopted.face && !el.dataset.fontFace) el.dataset.fontFace = adopted.face;
+    }
+    // 끝 문단은 크로미엄이 뒷글과 합치며 우리 칸을 자기 칸으로 바꿔 굵기를 버린다(문단 가운데에 붙일 때).
+    // 새로 생긴 글 가운데 붙일 자리 글꼴로 보이는데 굵기만 다르고, 굵기를 직접 정한 곳이 없는 글에 굵기를 다시 준다
+    if (adopted?.before) {
+      const weight = adopted.char["font-weight"], family = firstFamily(adopted.char["font-family"]);
+      const walk = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+      const fresh = [];
+      for (let t = walk.nextNode(); t; t = walk.nextNode()) if (!adopted.before.has(t) && /\S/.test(t.data)) fresh.push(t);
+      for (const t of fresh) {
+        const el = t.parentElement;
+        if (!el || el.closest("b,strong,h1,h2,h3,h4,h5,h6,sup,sub,code,.mg-temp,.inline-note")) continue;
+        const block = getBlock(t);
+        let own = false;
+        for (let e = el; e && e !== editor; e = e === block ? null : e.parentElement) if (e.style?.fontWeight) { own = true; break; }
+        const cs = getComputedStyle(el);
+        if (own || cs.fontWeight === weight || firstFamily(cs.fontFamily) !== family) continue;
+        const span = document.createElement("span");
+        span.style.fontWeight = weight;
+        if (adopted.face) span.dataset.fontFace = adopted.face;
+        t.replaceWith(span);
+        span.append(t);
+      }
+    }
+    adopted = null;
+    return els.length;
+  }
+  const firstFamily = (v) => String(v || "").split(",")[0].trim().replace(/^["']|["']$/g, "");
+  function insertAdopted(html, at) { const r = insertHTML(adoptStyle(html, at)); settleAdopted(); return r; }
+  function adoptStyle(html, at) {
+    const src = adoptSource(at);
+    const fonted = src?.closest('[style*="font-family"]');
+    if (!src || !fonted || !editor.contains(fonted)) return html;
+    // 자리에 직접 적힌 값(가까운 것부터). 없으면 화면 값
+    const own = (prop) => { for (let el = src; el && el !== editor; el = el.parentElement) { const v = el.style?.getPropertyValue(prop); if (v) return v.trim(); } return ""; };
+    const cs = getComputedStyle(src);
+    const weight = Number(cs.fontWeight) || 400;
+    const faceEl = src.closest("[data-font-face]");
+    // 고른 굵기 이름(data-font-face)은 그 글꼴을 정한 칸이나 그 안쪽에 있을 때만 믿는다(바깥 문단의 이름은 다른 글꼴의 것일 수 있다)
+    const face = weight < 600 && faceEl && fonted.contains(faceEl) ? faceEl.dataset.fontFace : "";
+    const char = { "font-family": own("font-family"), "font-weight": String(weight), "font-size": own("font-size") || `${Math.round(parseFloat(cs.fontSize) * 7.5) / 10}pt` };
+    for (const prop of ADOPT_PROPS) { const v = own(prop); if (v) char[prop] = v; }
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    const has = (el, prop) => { for (let e = el; e; e = e.parentElement) if (e.style?.getPropertyValue(prop)) return true; return false; };
+    for (const el of tpl.content.querySelectorAll("*")) {
+      if (!ADOPT_LEAF.test(el.tagName) || [...el.children].some((c) => ADOPT_INNER.test(c.tagName)) || !/\S/.test(el.textContent)) continue;
+      if (has(el, "font-family")) continue;
+      el.style.setProperty("font-family", char["font-family"]);
+      el.dataset.mgAdopt = "1";
+      // 제목은 글꼴만 맞춘다(크기·굵기는 제목 모양 그대로)
+      if (/^H[1-6]$/.test(el.tagName)) continue;
+      if (face) el.dataset.fontFace = face;
+      for (const [prop, v] of Object.entries(char)) if (prop !== "font-family" && !has(el, prop)) el.style.setProperty(prop, v);
+      // 글도 글자 모양을 지닌 칸에 담는다. 첫·끝 문단은 크로미엄이 앞뒤 문단에 이어 붙이며 문단 모양을 버리므로
+      // (문단 가운데에 붙이면 끝 문단이 뒷부분과 합쳐져 굵기가 편집기 기본값으로 돌아갔다)
+      const span = document.createElement("span");
+      for (const prop of Object.keys(char)) { const v = el.style.getPropertyValue(prop); if (v) span.style.setProperty(prop, v); }
+      if (face) span.dataset.fontFace = face;
+      span.dataset.mgAdopt = "1";
+      span.append(...el.childNodes);
+      el.append(span);
+    }
+    // 넣기 전 글 마디를 적어 둔다(넣은 뒤 새로 생긴 글을 찾는다)
+    const before = new Set();
+    const walk = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+    for (let t = walk.nextNode(); t; t = walk.nextNode()) before.add(t);
+    adopted = { char, face, before };
+    return tpl.innerHTML;
+  }
 
   // ---------------------------------------------------------------- 안전한 HTML
   const ALLOWED = new Set("P DIV SPAN B STRONG I EM U S STRIKE DEL FONT UL OL LI BR H1 H2 H3 H4 H5 H6 BLOCKQUOTE HR PRE CODE SUP SUB SMALL TABLE COLGROUP COL THEAD TBODY TR TH TD IMG A MARK RUBY RT RP INS".split(" "));
@@ -3021,7 +3127,7 @@
     const t = ai.target;
     if (!t || ai.targetTurn !== doc.turn || !editor.contains(t.startContainer) || t.toString() !== ai.targetText) throw new Error("고른 글이 그사이 바뀌었어요. 다시 골라서 해 주세요.");
     selectRange(t, true);
-    if (/\n/.test(text.trim())) insertHTML(textToParas(text));
+    if (/\n/.test(text.trim())) insertAdopted(textToParas(text), t);
     else exec("insertText", text.trim());
     CSS.highlights?.delete("ai-target");
     ai.target = null;
@@ -3033,13 +3139,13 @@
     if (anchor) r.setStartAfter(anchor); else r.selectNodeContents(editor);
     r.collapse(anchor ? true : false);
     selectRange(r, true);
-    insertHTML(textToParas(text));
+    insertAdopted(textToParas(text), r);
     toast("문서에 넣었어요.");
   }
   function insertAtCursor(text) {
     restoreRange();
     if (window.MGAI?.hasTable(text)) { window.MGAI.insertMarkdown(text); return; }
-    if (/\n/.test(text.trim())) insertHTML(textToParas(text)); else exec("insertText", text.trim());
+    if (/\n/.test(text.trim())) insertAdopted(textToParas(text), activeRange()); else exec("insertText", text.trim());
   }
   function cancelAI() {
     ai.designCancel?.();
@@ -4005,7 +4111,7 @@
   window.MG = {
     host, $, esc, nf, icon, brand, addIcons, primaryModifier, shortcutLabel, wideAndroid, MM, editor, paper, canvas, workspace, doc, ui, ai,
     STYLES, FONTS, TEXT_COLORS, MARK_COLORS, PAPERS, NUMBER_POS, NUMBER_FORMATS, NUMBER_SHAPES, PAGE_AREA_TYPES, MARGIN_PRESETS,
-    toast, report, getBlock, activeRange, rememberRange, restoreRange, selectRange, exec, insertHTML, sanitize, changed,
+    toast, report, getBlock, activeRange, rememberRange, restoreRange, selectRange, exec, insertHTML, adoptStyle, settleAdopted, sanitize, changed,
     renderPage, refreshDocument, pageSize, setZoom, fitZoom, documentRect, scaledEditorRect, setInspector, setSidebar, togglePanel, openFind, closeFind,
     getPageView, setPageView, pageSlot, pageViewRowLimit:wrappedColumns ? 8 : 1, displayedPaperWidth, displayedPaperHeight, setSpread, spreadActive, spreadPitchX, spreadPageCount, pageAtPoint, numberText,
     showMenu, showMarginMenu, hidePopover, openSheet, closeSheet, simpleSheet, sheetError, applyStyle, setFontSize, stepFontSize, blankSizeBlock, setLineHeight, setMark, markState, reflectMark, reflectFormat, captureViewport, restoreViewport, focusWithoutScroll,
