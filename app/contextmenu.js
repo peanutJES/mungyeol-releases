@@ -38,9 +38,158 @@
       if (line) document.execCommand("insertText", false, line.replace(/\t/g, " "));
     });
   }
-  function insertRich(clip) {
-    if (clip.html) MG.insertHTML(MG.sanitize(clip.html.replace(/<!--[\s\S]*?-->/g, "")));
-    else if (clip.text) document.execCommand("insertText", false, clip.text);
+  // 2.6.33: 원본 서식 붙이기 전에 클립보드 HTML을 다듬는다(2026-12-11 “드래그한 부분에 안 붙고 줄이 나눠짐”·“쪽 밖으로 나감”)
+  // - 윈도우 클립보드(CF_HTML)는 글 앞뒤에 <html>·<body> 줄 바꿈을 붙인다. 문결 문단은 빈칸·줄 바꿈을 그대로 보이므로
+  //   그 줄 바꿈이 붙인 글 앞뒤로 줄을 나누고, 한글로 저장하면 빈 문단이 되었다 → 글 조각(StartFragment~EndFragment)만 쓴다
+  // - 웹 글의 줄 바꿈·겹친 빈칸은 화면에서 한 칸이다. 그대로 넣으면 문결에서는 줄 바꿈으로 보였다 → 한 칸으로
+  // - 코드 칸(pre)·줄 안 바꿈(nowrap) 글은 줄을 바꾸지 않아 쪽 밖으로 나갔다 → 줄을 바꾸는 문단으로
+  // - 문단 하나를 글이 있는 문단 가운데에 붙이면 문단이 둘로 갈렸다 → 글자 모양만 지닌 채 그 자리에 넣는다
+  const BLOCK = /^(P|DIV|H[1-6]|BLOCKQUOTE|LI|UL|OL|TABLE|THEAD|TBODY|TR|TD|TH|PRE|HR|FIGURE)$/;
+  const CHAR_PROPS = ["font-family", "font-size", "font-style", "font-weight", "font-stretch", "font-kerning", "color", "letter-spacing", "word-spacing", "text-decoration", "text-decoration-line", "text-decoration-color", "--hwp-font-space"];
+  const blank = (n) => n.nodeType === 3 && !/\S/.test(n.data);
+  const contentful = (el) => /\S/.test(el.textContent) || !!el.querySelector?.("img,table,figure,hr,.mg-eq,.inline-shape,.inline-chart");
+  function keepsSpaces(node, root) {
+    for (let el = node.parentNode; el && el !== root; el = el.parentNode) {
+      if (el.nodeType !== 1) continue;
+      if (el.tagName === "PRE") return true;
+      const ws = el.style?.whiteSpace || "";
+      const collapse = el.style?.getPropertyValue("white-space-collapse") || "";
+      if (/^(pre|pre-wrap|pre-line|break-spaces)$/.test(ws) || /^(preserve|preserve-breaks|break-spaces)$/.test(collapse)) return true;
+      if (ws || collapse) return false;
+    }
+    return false;
+  }
+  function preparePaste(raw, { inline = false, destFamily = "" } = {}) {
+    let html = String(raw || "");
+    const s = html.indexOf("<!--StartFragment-->"), e = html.lastIndexOf("<!--EndFragment-->");
+    if (s >= 0 && e > s) html = html.slice(s + 20, e);
+    html = html.replace(/<br\b[^>]*Apple-interchange-newline[^>]*>/gi, "").replace(/<!--[\s\S]*?-->/g, "");
+    const tpl = document.createElement("template");
+    tpl.innerHTML = MG.sanitize(html);
+    const root = tpl.content;
+    // 빈칸·줄 바꿈: 빈칸을 그대로 보이던 글(pre·pre-wrap)의 줄 바꿈은 줄 바꿈(<br>)으로, 나머지는 한 칸으로
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const texts = [];
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) texts.push(n);
+    for (const t of texts) {
+      if (keepsSpaces(t, root)) {
+        const data = t.data.replace(/\r\n?/g, "\n");
+        if (!data.includes("\n")) continue;
+        const parts = data.split("\n");
+        const frag = document.createDocumentFragment();
+        parts.forEach((part, i) => { if (i) frag.append(document.createElement("br")); if (part) frag.append(part); });
+        t.replaceWith(frag);
+        continue;
+      }
+      if (!/[\t\n\r]| {2}/.test(t.data)) continue;
+      const parent = t.parentNode;
+      if (blank(t) && /[\n\r]/.test(t.data) && (parent === root || BLOCK.test(parent.nodeName) || !t.previousSibling || !t.nextSibling || BLOCK.test(t.previousSibling.nodeName) || BLOCK.test(t.nextSibling.nodeName) || t.previousSibling.nodeName === "BR")) { t.remove(); continue; }
+      t.data = t.data.replace(/[\t\n\r ]+/g, " ");
+    }
+    // 코드 칸(pre)은 줄을 바꾸는 문단으로
+    for (const pre of [...root.querySelectorAll("pre")]) {
+      const p = document.createElement("p");
+      p.style.whiteSpace = "pre-wrap";
+      p.append(...pre.childNodes);
+      while (p.lastChild?.nodeName === "BR" && p.childNodes.length > 1) p.lastChild.remove();
+      pre.replaceWith(p);
+    }
+    // 줄 안 바꿈은 풀어 준다(탭처럼 빈칸만 든 조각은 그대로)
+    for (const el of root.querySelectorAll("[style]")) {
+      if (!/\S/.test(el.textContent)) continue;
+      if (el.style.whiteSpace === "pre") el.style.whiteSpace = "pre-wrap";
+      else if (el.style.whiteSpace === "nowrap") el.style.removeProperty("white-space");
+      if (el.style.getPropertyValue("text-wrap-mode") === "nowrap") el.style.removeProperty("text-wrap-mode");
+    }
+    // 끝에 붙은 빈 문단·줄 바꿈은 뺀다(붙인 뒤 빈 줄이 생겼다)
+    for (let last = root.lastChild; last && (blank(last) || (last.nodeType === 1 && BLOCK.test(last.tagName) && !contentful(last)) || last.nodeName === "BR"); last = root.lastChild) last.remove();
+    const lastBlock = root.lastElementChild;
+    if (lastBlock && BLOCK.test(lastBlock.tagName) && contentful(lastBlock)) {
+      let tail = lastBlock;
+      while (tail.lastElementChild && BLOCK.test(tail.lastElementChild.tagName)) tail = tail.lastElementChild;
+      while (tail.lastChild && (blank(tail.lastChild) || tail.lastChild.nodeName === "BR")) tail.lastChild.remove();
+    }
+    // 문단 하나(겹겹 div 안의 문단도)를 글이 있는 문단 가운데에 붙일 때는 글자 모양만 지닌 채 그 자리에 넣는다
+    if (inline) {
+      const kids = [...root.childNodes].filter((n) => !blank(n));
+      let only = kids.length === 1 && kids[0].nodeType === 1 && /^(P|DIV|H[1-6])$/.test(kids[0].tagName) ? kids[0] : null;
+      const chain = [];
+      while (only) {
+        chain.push(only);
+        const inner = [...only.childNodes].filter((n) => !blank(n));
+        const blocks = inner.filter((n) => n.nodeType === 1 && BLOCK.test(n.tagName));
+        if (!blocks.length) break;
+        only = inner.length === 1 && /^(P|DIV|H[1-6])$/.test(blocks[0].tagName) ? blocks[0] : null;
+      }
+      if (only) {
+        const span = document.createElement("span");
+        for (const el of chain) for (const prop of CHAR_PROPS) { const v = el.style.getPropertyValue(prop); if (v) span.style.setProperty(prop, v); }
+        span.append(...only.childNodes);
+        while (span.lastChild && (blank(span.lastChild) || span.lastChild.nodeName === "BR")) span.lastChild.remove();
+        root.replaceChildren(...(span.getAttribute("style") ? [span] : span.childNodes));
+      }
+      // 문단 맨 앞 빈칸 상자는 문단 가운데에서는 보통 빈칸으로
+      for (const box of [...root.querySelectorAll("span.hwp-word")]) if (/^pre/.test(box.style.whiteSpace) && !/\S/.test(box.textContent)) box.replaceWith(box.textContent);
+    }
+    // KoPub은 붙일 자리 글꼴의 판(KoPubWorld·KoPub)과 굵기별 이름에 맞춘다(같은 글씨인데 굵기가 달라 보였다)
+    window.MGFonts?.matchKoPub?.(root, destFamily);
+    return tpl.innerHTML;
+  }
+  // 문단 맨 앞 빈칸 상자(.hwp-word, 줄 안 바꿈)에 글이 들어가면 그 글은 줄을 바꾸지 않고 쪽 밖으로 나갔다(2026-12-11 사용자 화면).
+  // 상자에는 빈칸만 남기고 들어온 글은 상자 밖으로 옮긴다. 커서는 같은 글자 자리에 둔다
+  function fixSpaceBoxes(scope) {
+    if (!scope?.querySelectorAll) return 0;
+    const sel = getSelection();
+    const caret = sel.rangeCount && sel.isCollapsed ? { node: sel.anchorNode, offset: sel.anchorOffset } : null;
+    let fixed = 0;
+    for (const box of [...scope.querySelectorAll("span.hwp-word")]) {
+      if (!/^pre/.test(box.style.whiteSpace) || !/\S/.test(box.textContent) || box.querySelector("img,table,figure,.mg-eq")) continue;
+      const kids = [...box.childNodes];
+      if (/^\s/.test(box.textContent) && kids[0]?.nodeType === 3) {
+        const first = kids[0];
+        const lead = /^\s+/.exec(first.data)[0];
+        box.after(...kids);
+        first.data = first.data.slice(lead.length);
+        box.append(lead);
+        if (caret?.node === first) caret.offset = Math.max(0, caret.offset - lead.length);
+        else if (caret?.node === box) caret.node = null;
+      } else if (/\s$/.test(box.textContent) && kids[kids.length - 1]?.nodeType === 3) {
+        const last = kids[kids.length - 1];
+        const trail = /\s+$/.exec(last.data)[0];
+        box.before(...kids);
+        last.data = last.data.slice(0, last.data.length - trail.length);
+        box.append(trail);
+        if (caret?.node === last) caret.offset = Math.min(caret.offset, last.data.length);
+        else if (caret?.node === box) caret.node = null;
+      } else {
+        box.replaceWith(...kids);
+        if (caret?.node === box) caret.node = null;
+      }
+      fixed++;
+    }
+    if (fixed && caret?.node?.isConnected && editor.contains(caret.node)) {
+      const r = document.createRange();
+      r.setStart(caret.node, Math.min(caret.offset, caret.node.nodeType === 3 ? caret.node.length : caret.node.childNodes.length));
+      r.collapse(true);
+      MG.selectRange(r);
+    }
+    return fixed;
+  }
+  let composing = false;
+  editor.addEventListener("compositionstart", () => { composing = true; });
+  editor.addEventListener("compositionend", () => {
+    composing = false;
+    // 한글 조합 중에는 손대지 않는다(다음 글자 조합이 바로 이어질 수 있어 한 박자 뒤에)
+    setTimeout(() => { if (!composing) fixSpaceBoxes(MG.getBlock(getSelection().anchorNode)); }, 0);
+  });
+  editor.addEventListener("input", (e) => {
+    if (e.isComposing || composing) return;
+    const block = MG.getBlock(getSelection().anchorNode);
+    if (block?.querySelector("span.hwp-word[style]")) fixSpaceBoxes(block);
+  });
+  function insertRich(clip, opts) {
+    if (clip.html) MG.insertHTML(preparePaste(clip.html, opts));
+    else if (clip.text) insertMatched(cleanText(clip.text));
   }
   // 붙일 자리 앞뒤에 표지를 두고 넣은 뒤, 그 사이를 붙인 범위로 돌려준다
   const MARK = "⁠";
@@ -62,8 +211,19 @@
     if (!r) return null;
     const start = marker();
     r.insertNode(start);
+    // 커서가 문단 맨 앞 빈칸 상자 안이면 표지를 상자 밖으로(붙인 글이 상자에 들어가 줄을 바꾸지 않았다)
+    const box = start.parentElement?.closest("span.hwp-word");
+    if (box && /^pre/.test(box.style.whiteSpace) && editor.contains(box)) {
+      const before = document.createRange();
+      before.setStart(box, 0);
+      before.setEndBefore(start);
+      if (before.toString().length) box.after(start); else box.before(start);
+    }
     placeCaretAfter(start);
-    if (mode === "match") insertMatched(cleanText(clip.text)); else insertRich(clip);
+    const block = MG.getBlock(start);
+    const inline = !!block && /\S/.test(block.textContent.replace(new RegExp(MARK, "g"), ""));
+    const destFamily = getComputedStyle(start.parentElement || editor).fontFamily;
+    if (mode === "match") insertMatched(cleanText(clip.text)); else insertRich(clip, { inline, destFamily });
     const end = marker();
     const r2 = MG.activeRange();
     if (r2) { r2.collapse(false); r2.insertNode(end); }
@@ -73,6 +233,9 @@
     if (end.isConnected) range.setEndBefore(end); else range.setEnd(editor, editor.childNodes.length);
     start.remove();
     end.remove();
+    // 그래도 상자 안에 글이 들어갔으면 밖으로 옮긴다
+    const touched = MG.getBlock(range.startContainer);
+    if (touched?.querySelector("span.hwp-word[style]")) fixSpaceBoxes(touched);
     lastPaste = { clip, mode, range };
     const caret = range.cloneRange(); caret.collapse(false); MG.selectRange(caret);
     MG.rememberRange();
@@ -673,5 +836,5 @@
     ]);
   });
 
-  window.MGContext = { open: openAt, close, pasteMatch, lookup };
+  window.MGContext = { open: openAt, close, pasteMatch, lookup, preparePaste, fixSpaceBoxes };
 })();

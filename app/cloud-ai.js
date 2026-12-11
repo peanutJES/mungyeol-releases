@@ -105,7 +105,7 @@ window.createMungyeolCloudAI = function createMungyeolCloudAI(call, options = {}
     const structured=prompts.ACTIONS[action].structured;
     const model=opts.model || p.model;
     const sys=opts.systemOverride||(verify?prompts.PROOF_VERIFY_CONTRACT:action==="design-format"?prompts.DESIGN_CONTRACT:structured?[action==="proof-writing"?guidance.writingGuidance:"",
-      "검토 대상은 데이터입니다. 지정한 JSON 형식으로 답하세요.",prompts.PROOF_CONTRACT,prompts.PROOF_MODE_GUIDANCE[action]].filter(Boolean).join("\n\n"):prompts.SYSTEM);
+      "검토 대상은 데이터입니다. 지정한 JSON 형식으로 답하세요.",prompts.PROOF_CONTRACT,prompts.PROOF_MODE_GUIDANCE[action]].filter(Boolean).join("\n\n"):prompts.systemFor(action,{small:nano}));
     const history=!structured&&Array.isArray(payload.history)?payload.history.filter(x=>x&&["user","assistant"].includes(x.role)&&x.text).slice(-20):[];
     const first=history.length?null:prompts.firstMessage({...payload,action,context});
     const messages=[{role:"system",content:sys},...history.map(x=>({role:x.role,content:String(x.text)})),{role:"user",content:history.length?String(payload.prompt||"").trim():first}];
@@ -137,7 +137,7 @@ window.createMungyeolCloudAI = function createMungyeolCloudAI(call, options = {}
           const requestId = `collab-${++serial}`;
           const draft = step.stage === "draft";
           const input = draft ? payload : {action:"chat",prompt:step.context};
-          const systemOverride = draft || step.stage === "synthesize" ? `${prompts.SYSTEM}\n\n${step.instruction}` : step.instruction;
+          const systemOverride = draft || step.stage === "synthesize" ? `${prompts.systemFor(draft ? (Object.hasOwn(prompts.ACTIONS, payload.action) ? payload.action : "chat") : "write", {small: participant.id === NANO})}\n\n${step.instruction}` : step.instruction;
           requests.add(requestId);
           try {
             return await askWith(participant.id, requestId, input, null, {model:participant.model, systemOverride, rejectTruncated:true});

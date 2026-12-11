@@ -3007,6 +3007,16 @@
     scroll();
   }
   function textToParas(text) { return text.split(/\n{2,}/).map((p) => `<p>${esc(p.trim()).replace(/\n/g, "<br>")}</p>`).join(""); }
+  // 2.6.33: AI 답을 골라 복사하면 글과 문단 나눔만 옮긴다. 화면용 글꼴·크기·색(13.5px·#1D1D1F)까지 문서로 따라 들어가
+  // 붙인 글만 굵기·크기가 달라 보였다(2026-12-11). 붙이면 붙인 자리의 글자 모양을 따른다
+  $("ai-thread").addEventListener("copy", (e) => {
+    const sel = getSelection();
+    const text = (String(sel) || (sel.rangeCount ? sel.getRangeAt(0).toString() : "")).replace(/\r\n?/g, "\n").replace(/\u00a0/g, " ");
+    if (!text.trim() || !e.clipboardData || e.defaultPrevented) return;
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", text.trim());
+    e.clipboardData.setData("text/html", textToParas(text.trim()));
+  });
   function replaceTarget(text) {
     const t = ai.target;
     if (!t || ai.targetTurn !== doc.turn || !editor.contains(t.startContainer) || t.toString() !== ai.targetText) throw new Error("고른 글이 그사이 바뀌었어요. 다시 골라서 해 주세요.");
@@ -3626,7 +3636,7 @@
     const html = e.clipboardData.getData("text/html");
     const text = e.clipboardData.getData("text/plain");
     const apply = () => {
-      if (html) return document.execCommand("insertHTML", false, sanitize(html.replace(/<!--[\s\S]*?-->/g, "")));
+      if (html) return document.execCommand("insertHTML", false, window.MGContext?.preparePaste ? window.MGContext.preparePaste(html) : sanitize(html.replace(/<!--[\s\S]*?-->/g, "")));
       if (text) return document.execCommand("insertText", false, text);
       return false;
     };

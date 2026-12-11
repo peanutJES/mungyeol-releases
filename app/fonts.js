@@ -427,6 +427,38 @@
     }
     return n;
   }
+  // 2.6.33: 붙여 넣은 글의 KoPub을 굵기별 이름으로 나누고, 붙일 자리 글꼴과 판(KoPubWorld·KoPub)을 맞춘다.
+  // KoPub바탕체 Light와 KoPubWorld바탕체 Light는 따로 깔리는 다른 글꼴이라 같은 글씨인데 굵기가 달라 보였다(2026-12-11).
+  // 'KoPub 바탕'처럼 묶음 이름으로 들어온 글은 한글로 저장할 때 KoPub바탕체(World 아님)로 적혔다.
+  function matchKoPub(root, destFamily = "") {
+    const dest = koPubCut(families(destFamily)[0]);
+    const edition = dest ? (/^KoPubWorld/.test(dest.base) ? "KoPubWorld" : "KoPub") : null;
+    const quote = (f) => generic.has(key(f)) ? f : cssName(f);
+    const has = (name) => koPubCuts.includes(name) || available(name);
+    let n = 0;
+    for (const el of root.querySelectorAll("[style]")) {
+      const list = families(el.style.fontFamily);
+      const first = list[0];
+      if (!first) continue;
+      const own = numericWeight(el.style.fontWeight);
+      let name = null;
+      if (GROUPED_KOPUB.test(first)) name = koPubCutFamily(first, own ?? 400);
+      else {
+        const cut = koPubCut(first);
+        if (cut?.weight) name = `${cut.base} ${cut.weight < 450 ? "Light" : cut.weight < 550 ? "Medium" : "Bold"}`;
+      }
+      if (!name) continue;
+      if (edition && !name.startsWith(edition + (/돋움/.test(name) ? "돋움" : "바탕"))) {
+        const swapped = name.replace(/^KoPub(World)?/, edition);
+        if (has(swapped)) name = swapped;
+      }
+      if (name === first) continue;
+      el.style.fontFamily = [name, ...list.slice(1)].map(quote).join(", ");
+      if (own != null) el.dataset.fontFace = name;
+      n++;
+    }
+    return n;
+  }
   async function documentLoaded() {
     const turn = MG.doc.turn;
     await Promise.all([catalog(), macReady, koPubReady]);
@@ -504,5 +536,5 @@
   });
   bridge?.onChanged?.(() => { registryTask = null; catalog(); });
   setSystemFaces(window.MGBundledFonts?.faces);
-  window.MGFonts = { canonicalKoPub, splitKoPub, koPubCutFamily, koPubCuts: () => [...koPubCuts], koPubReady, aliases: () => Object.fromEntries(aliasOf), macReady: () => macReady, prepareDocument, documentLoaded, setSystemFamilies, setSystemFaces, weightsFor, manage, importFonts, missingFamilies, replaceMissing, available, families: () => [...imported.values()].filter(font => loaded.has(key(font.family))).map(font => font.family) };
+  window.MGFonts = { canonicalKoPub, splitKoPub, matchKoPub, koPubCutFamily, koPubCuts: () => [...koPubCuts], koPubReady, aliases: () => Object.fromEntries(aliasOf), macReady: () => macReady, prepareDocument, documentLoaded, setSystemFamilies, setSystemFaces, weightsFor, manage, importFonts, missingFamilies, replaceMissing, available, families: () => [...imported.values()].filter(font => loaded.has(key(font.family))).map(font => font.family) };
 })();
