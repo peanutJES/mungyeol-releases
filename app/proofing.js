@@ -216,5 +216,28 @@
     return results;
   }
 
-  return Object.freeze({ check: check });
+  // 운영체제 사전에는 커서가 실제로 닿은 낱말 하나만 보낸다.
+  function wordAt(text, offset) {
+    if (typeof text !== "string" || offset < 0 || offset > text.length) return null;
+    const left = Math.max(0, offset - 100);
+    const part = text.slice(left, offset + 100);
+    for (const match of part.matchAll(/[\p{L}\p{M}]+(?:['’\-][\p{L}\p{M}]+)*/gu)) {
+      const start = left + match.index, end = start + match[0].length;
+      if (offset < start || offset > end || match[0].length > 80) continue;
+      const nextTo = (text[start - 1] || "") + (text[end] || "");
+      if (/[\d_@/]/u.test(nextTo)) return null;
+      return { start, end, word: match[0] };
+    }
+    return null;
+  }
+  // 서식이 섞인 낱말도 바뀌는 부분만 고친다. 문자 경계는 UTF-16의 서로게이트 쌍을 자르지 않는다.
+  function edit(original, replacement) {
+    const a = Array.from(original), b = Array.from(replacement);
+    let i = 0, j = a.length, k = b.length;
+    while (i < j && i < k && a[i] === b[i]) i++;
+    while (j > i && k > i && a[j - 1] === b[k - 1]) { j--; k--; }
+    return { start: a.slice(0,i).join("").length, end: a.slice(0,j).join("").length, text: b.slice(i,k).join("") };
+  }
+
+  return Object.freeze({ check, wordAt, edit });
 });

@@ -378,6 +378,7 @@
   PROPS.add("word-spacing");
   PROPS.add("--hwp-font-space");
   PROPS.add("--hwp-latin-break");
+  PROPS.add("--hwp-line-pt");
   function sanitize(html) {
     const parsed = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
     window.MGLinks?.normalizeBookmarks(parsed);
@@ -456,6 +457,10 @@
         } else if (n === "style") {
           for (const prop of [...el.style]) {
             const v = el.style.getPropertyValue(prop);
+            if (prop === "--hwp-line-pt" && (!/^\d+(?:\.\d+)?pt$/.test(v.trim()) || parseFloat(v) > 4096)) {
+              el.style.removeProperty(prop);
+              continue;
+            }
             const widthOk = prop === "width" && (el.classList.contains("bar") || /^(IMG|TABLE|COL|TD|TH)$/.test(el.tagName));
             const imageRatioOk = prop === "aspect-ratio" && el.tagName === "IMG" && /^\d+(?:\.\d+)?(?:e[+-]?\d+)?(?:\s*\/\s*\d+(?:\.\d+)?(?:e[+-]?\d+)?)?$/i.test(v.trim());
             const tableSizeOk = (prop === "height" && /^(TABLE|TR)$/.test(el.tagName)) || (prop === "max-width" && el.tagName === "TABLE");
@@ -476,6 +481,15 @@
           continue;
         } else if (n === "href" && el.tagName === "A" && /^(https?:\/\/|mailto:[^?\s]+@[^?\s]+$|#[\w-]+$)/i.test(attr.value.trim())) {
           continue;
+        } else if (n === "data-hwp-keep-next" && /^(P|LI|DIV|BLOCKQUOTE|H[1-6])$/.test(el.tagName) && /^[01]$/.test(attr.value)) {
+          continue;
+        } else if (n === "data-hwp-line" && /^(P|LI|DIV|BLOCKQUOTE|H[1-6]|TD|TH)$/.test(el.tagName) && attr.value.length <= 128) {
+          try {
+            const { type, value } = JSON.parse(attr.value);
+            if (["AT_LEAST", "BETWEEN_LINES"].includes(type) && Number.isInteger(value) && value >= 0 && value <= 409600) {
+              el.setAttribute(n, JSON.stringify({ type, value }));
+            } else el.removeAttribute(n);
+          } catch { el.removeAttribute(n); }
         } else if (n === "data-hwp-char" && /^(SPAN|P|LI|DIV|BLOCKQUOTE|H[1-6])$/.test(el.tagName)) {
           const shape = window.MGHwpChar.read(attr.value);
           if (shape) el.setAttribute(n, JSON.stringify(shape));
@@ -601,6 +615,7 @@
     root.querySelectorAll("[data-hwp-ink]").forEach(node => node.removeAttribute("data-hwp-ink"));
     root.querySelectorAll('[style*="--hwp-font-space"], [style*="--hwp-space"], [style*="--hwp-decoration"]').forEach(node => {
       node.style.removeProperty("--hwp-space");
+      node.style.removeProperty("--hwp-space-after");
       node.style.removeProperty("--hwp-decoration");
       node.style.removeProperty("--hwp-decoration-color");
       if (node.style.cssText) node.setAttribute("style", node.style.cssText);
@@ -866,6 +881,7 @@
       const source = parsed.body.querySelector("p,div");
       if (!source) continue;
       const paragraph = document.createElement("p");
+      if (/^[01]$/.test(source.dataset.hwpKeepNext)) paragraph.dataset.hwpKeepNext = source.dataset.hwpKeepNext;
       for (const key of source.style) {
         const value = source.style.getPropertyValue(key);
         if (allowed.has(key) && !/(?:url|expression|var)\s*\(/i.test(value)) paragraph.style.setProperty(key, value);
@@ -874,6 +890,26 @@
       styles[kind] = paragraph.outerHTML;
     }
     return Object.keys(styles).length ? styles : null;
+  }
+
+  function normalizeHwpStyles(raw) {
+    if (!Array.isArray(raw)) return null;
+    const name = v => typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 128) : "";
+    const allowed = new Set(["style", "data-hwp-line", "data-hwp-keep-next", "data-hwp-char", "data-font-face", "data-toc-outline", "data-toc-style"]);
+    const styles = raw.slice(0, 256).map((s, id) => {
+      if (id === 12 || !s || typeof s.html !== "string" || s.html.length > 8192 ||
+          !/^<p(?:\s[^<>]*)?><br\s*\/?><\/p>$/i.test(s.html)) return null;
+      const parsed = new DOMParser().parseFromString(sanitize(s.html), "text/html");
+      const p = parsed.body.firstElementChild;
+      if (p?.tagName !== "P") return null;
+      for (const attr of [...p.attributes]) if (!allowed.has(attr.name)) p.removeAttribute(attr.name);
+      p.className = "doc-style-han-" + id + (id === 21 ? " caption" : "");
+      p.replaceChildren(parsed.createElement("br"));
+      const next = Number.isInteger(s.next) && s.next >= 0 && s.next < 256 && s.next !== 12 ? s.next : id;
+      return { name: name(s.name) || name(s.engName), engName: name(s.engName), next, html: p.outerHTML };
+    });
+    for (const [id, style] of styles.entries()) if (style && !styles[style.next]) style.next = id;
+    return styles.some(Boolean) ? styles : null;
   }
 
   function normalizeSettings(v) {
@@ -910,6 +946,8 @@
     s.font = singleFontFamily(v.font);
     const baseChar = window.MGHwpChar.read(v.hwpDefaultChar);
     if (baseChar) s.hwpDefaultChar = baseChar;
+    const hwpStyles = normalizeHwpStyles(v.hwpStyles);
+    if (hwpStyles) s.hwpStyles = hwpStyles;
     if (Number.isInteger(v.fontWeight) && v.fontWeight >= 1 && v.fontWeight <= 1000) s.fontWeight = v.fontWeight;
     s.numberPos = NUMBER_POS[v.numberPos] ? v.numberPos : "bottom-center";
     s.numberFormat = NUMBER_FORMATS[v.numberFormat] ? v.numberFormat : "plain";
@@ -955,7 +993,13 @@
     doc.dirty = false; doc.sample = sample;
     host.setDirty(false);
     doc.settings = normalizeSettings(settings);
+    loadDocumentStyles();
     editor.innerHTML = html && html.trim() ? html : "<p><br></p>";
+    // 새 빈 문서에만 한글 바탕글의 기본 간격을 준다. 기존 문서의 자체 설정은 유지한다.
+    if (!settings && !sourcePath && !path && !sample && editor.innerHTML === "<p><br></p>") {
+      window.MGSpacing.apply(editor.firstElementChild, "percent", 160);
+    }
+    reflectStyleName(editor.firstElementChild);
     if (sourcePath) window.MGLinks?.recognizeExisting();
     window.MGComments?.hydrate();
     window.MGToc?.hydrate();
@@ -965,6 +1009,7 @@
     closeFind();
     showTitle();
     renderPage();
+    window.MGSpacing.reflect(editor.querySelector(paragraphNodes) || editor);
     reflectFontFamily(getComputedStyle(editor).fontFamily);
     resetAIThread();
     const fontsReady = window.MGFonts?.documentLoaded();
@@ -1492,9 +1537,35 @@
 
   // ---------------------------------------------------------------- 서식 반영
   let defaultFont = '"KoPub 바탕"';
+  const documentStyles = new Map();
+  function loadDocumentStyles() {
+    documentStyles.clear();
+    for (const [key, info] of Object.entries(doc.settings.hwpStyles || {})) {
+      const han = Number(key);
+      if (!info?.name || !info.html || !Number.isInteger(han) || han < 22 || han > 255) continue;
+      const id = "hwp-" + han;
+      documentStyles.set(id, { han, id, label: info.name, cls: "doc-style-han-" + han, tag: "p", template: info.html });
+    }
+    refreshStyleChoices();
+  }
+  function refreshStyleChoices() {
+    const select = $("fb-style");
+    if (!select) return;
+    select.querySelector("[data-document-styles]")?.remove();
+    if (documentStyles.size) {
+      const group = document.createElement("optgroup");
+      group.dataset.documentStyles = "";
+      group.label = "이 문서의 스타일";
+      for (const style of documentStyles.values()) group.append(new Option(style.label, style.id));
+      select.append(group);
+    }
+    select.value = $("style-name").dataset.styleId || "normal";
+  }
   function styleOf(block) {
     if (!block) return "normal";
     const tag = block.tagName;
+    const custom = /\bdoc-style-han-(\d+)\b/.exec(block.className);
+    if (custom && documentStyles.has("hwp-" + custom[1])) return "hwp-" + custom[1];
     for (const st of STYLES) if (st.cls && block.classList.contains(st.cls)) return st.id;
     if (block.classList.contains("caption")) return "caption";
     if (block.classList.contains("paper-deck")) return "subtitle";
@@ -1787,7 +1858,8 @@
   }
   function reflectStyleName(block) {
     const id = styleOf(block);
-    $("style-name").textContent = STYLES.find(style => style.id === id)?.label || "바탕글";
+    $("style-name").dataset.styleId = id;
+    $("style-name").textContent = documentStyles.get(id)?.label || STYLES.find(style => style.id === id)?.label || "바탕글";
     if ($("fb-style") && document.activeElement !== $("fb-style")) $("fb-style").value = id;
   }
   function reflectFormat() {
@@ -1817,12 +1889,7 @@
       if (document.activeElement !== $("font-size")) $("font-size").value = pt;
       if (note && $("fb-size") && document.activeElement !== $("fb-size")) $("fb-size").value = pt;
       if (note || !reflectObjectFont()) reflectFontFamily(pending?.font || cs.fontFamily);
-      const lh = block ? parseFloat(block.style.lineHeight) : NaN;
-      if (document.activeElement !== $("line-height")) $("line-height").value = Number.isFinite(lh) ? String(lh) : "1.7";
-      if (note && $("fb-lh") && document.activeElement !== $("fb-lh")) {
-        const paragraphStyle = getComputedStyle(block || note.host);
-        $("fb-lh").value = String(Math.round(parseFloat(paragraphStyle.lineHeight) / parseFloat(paragraphStyle.fontSize) * 100));
-      }
+      window.MGSpacing.reflect(block || note?.host);
     }
   }
   function reflectDocumentPanel() {
@@ -1863,8 +1930,28 @@
   const blockBoundary = paragraphNodes + ",table,ul,ol,hr,figure";
   const hanProperties = ["word-break", "font-family", "font-size", "line-height", "color", "letter-spacing", "text-align", "text-align-last",
     "text-indent", "margin-top", "margin-bottom", "margin-left", "margin-right"];
+  // 한글 스타일의 빈 문단에서 모양만 복사한다. 문서의 본문·책갈피·개체 정보는 복사하지 않는다.
+  function applyTemplate(block, han, html) {
+    const template = document.createElement("template");
+    template.innerHTML = sanitize(html);
+    const sample = template.content.firstElementChild;
+    if (!sample?.matches("p") || !blankParagraph(sample)) return false;
+    block.classList.remove(...[...block.classList].filter(c => /^doc-style-han-\d+$/.test(c)));
+    block.classList.add("doc-style-han-" + han);
+    if (!block.dataset.hwpCaption) block.classList.toggle("caption", han === 21);
+    block.style.cssText = sample.style.cssText;
+    for (const key of ["hwpLine", "hwpKeepNext", "hwpChar", "fontFace", "tocStyle", "tocOutline"]) {
+      if (sample.dataset[key] != null) block.dataset[key] = sample.dataset[key];
+      else delete block.dataset[key];
+    }
+    return true;
+  }
   function styleParagraph(n, st) {
     const oldHan = [...n.classList].filter(c => /^doc-style-han-\d+$/.test(c));
+    delete n.dataset.hwpLine;
+    delete n.dataset.hwpKeepNext;
+    n.style.removeProperty("--hwp-line-pt");
+    n.classList.remove("hwp-overflow-blank");
     n.classList.remove(...STYLE_CLASSES, ...oldHan);
     if (st.cls) n.classList.add(st.cls);
     if (st.id !== "caption") {
@@ -1888,6 +1975,7 @@
       if (el.tagName === "FONT") { el.removeAttribute("size"); el.removeAttribute("color"); }
       if (!el.style.length) el.removeAttribute("style");
     }
+    if (st.template && applyTemplate(n, st.han, st.template)) return;
     if (st.id === "caption") n.classList.add("caption");
     if (st.outline) n.dataset.tocOutline = n.dataset.tocStyle = String(st.outline);
     const pt = value => (value || 0) + "pt";
@@ -1957,7 +2045,7 @@
   }
   function applyStyle(id) {
     typingFont = null;
-    const st = STYLES.find(s => s.id === id);
+    const st = documentStyles.get(id) || STYLES.find(s => s.id === id);
     if (!st || doc.settings.readOnly) return;
     if (st.character) { pageNumberStyle(); return; }
     if (window.MGNotes?.formatParagraphs(block => styleParagraph(block, st))) { reflectFormat(); return; }
@@ -2056,11 +2144,16 @@
     if ($("fb-size")) $("fb-size").value = v;
   }
   function setLineHeight(value) {
-    if (window.MGNotes?.formatParagraphs((block) => { block.style.lineHeight = String(value); })) { reflectFormat(); return; }
+    if (doc.settings.readOnly || !(Number(value)>0)) return;
+    const apply = b => window.MGSpacing.apply(b,"percent",Number(value)*100);
+    if (window.MGNotes?.formatParagraphs(apply)) { reflectFormat(); return; }
     const r = restoreRange();
-    const blocks = [...editor.querySelectorAll("p,h1,h2,h3,h4,h5,h6,li,blockquote")].filter((b) => (r.collapsed ? b === getBlock(r.startContainer) : r.intersectsNode(b)));
-    for (const b of blocks) b.style.lineHeight = String(value);
-    changed();
+    const blocks = [...editor.querySelectorAll("p,h1,h2,h3,h4,h5,h6,li,blockquote")].filter(b => r.collapsed ? b === getBlock(r.startContainer) : r.intersectsNode(b));
+    if (!blocks.length && getBlock(r.startContainer)) blocks.push(getBlock(r.startContainer));
+    record();
+    blocks.forEach(apply);
+    commit();
+    reflectFormat();
   }
   let markColor = "#ffe066";
   function markState() {
@@ -2224,10 +2317,10 @@
       h2: "font-weight:700", h3: "font-weight:650", kicker: "font-size:11.5px;font-weight:700;color:#0071e3",
       quote: "color:#6e6e73;padding-left:8px;border-left:2px solid #d2d2d7",
     };
-    const items = STYLES.map((style) => ({
+    const items = [...STYLES, ...documentStyles.values()].map((style) => ({
       label: style.label, cls: "pm-style", checked: selectedStyle === style.id,
       style: previews[style.id] || "", run: () => applyStyle(style.id),
-      key: style.character ? "글자" : style.han != null ? style.size + "pt · " + style.leading + "%" : "",
+      key: style.character ? "글자" : style.template ? "이 문서" : style.han != null ? style.size + "pt · " + style.leading + "%" : "",
     }));
     const at = fromEditor ? ($("fb-style")?.getBoundingClientRect().width ? $("fb-style") : canvas).getBoundingClientRect() : null;
     showMenu(anchor, items, { className: "style-menu", title: "스타일", at });
@@ -2919,10 +3012,10 @@
   function textBlocks() {
     return [...editor.querySelectorAll("p,h1,h2,h3,h4,h5,h6,li,blockquote,td,th")].filter((b) => !b.querySelector("p,h1,h2,h3,h4,h5,h6,li,blockquote,td,th"));
   }
-  function proofRuns() {
+  function proofRuns(root = editor) {
     const groups = [];
     const block = "p,div,h1,h2,h3,h4,h5,h6,li,blockquote,td,th,section,article";
-    const excluded = '[contenteditable="false"],[data-note],.mg-endnotes,.mg-ai-draft,code,pre,script,style';
+    const excluded = '[contenteditable="false"],[data-note],.locked,.trk-del,[data-formula],.mg-endnotes,.mg-ai-draft,code,pre,script,style';
     let current = null;
     function walk(node) {
       if (node.nodeType === Node.TEXT_NODE) {
@@ -2939,11 +3032,12 @@
       for (const child of node.childNodes) walk(child);
       if (separates) current = null;
     }
-    walk(editor);
+    walk(root);
     return groups;
   }
   function refreshProof() {
     if (proofComposing && ui.proof) return;
+    if (!ui.proof) liveProof.closeFor("automatic");
     proofIssues = [];
     if (ui.proof && window.KoreanProofing) {
       for (const {parts,text} of proofRuns()) {
@@ -2951,7 +3045,7 @@
         for (const issue of window.KoreanProofing.check(text)) {
           const range = rangeFor(parts, issue.start, issue.end);
           const original = text.slice(issue.start, issue.end);
-          if (range && !ui.ignoredProof?.has(`${issue.type}\n${original}`)) proofIssues.push({ ...issue, range, original });
+          if (range && !ui.ignoredProof?.has(`${issue.type}\n${original}`)) proofIssues.push({ ...issue, range, original, target:liveProof.stamp(range, original) });
         }
       }
     }
@@ -2968,6 +3062,270 @@
     $("sb-proof").classList.toggle("has", ui.proof && n > 0);
     $("proof-total").textContent = nf(n);
   }
+  // 밑줄은 CSS Highlight라서 별도 DOM이 없다. 실제 줄별 위치와 눌렀던 문서·글자를 함께 확인한다.
+  const liveProof = (() => {
+    const popup = document.createElement("section");
+    popup.id = "live-proof";
+    popup.setAttribute("role", "dialog");
+    popup.setAttribute("aria-labelledby", "live-proof-title");
+    popup.setAttribute("aria-describedby", "live-proof-message");
+    popup.hidden = true;
+    popup.innerHTML = '<div class="lp-head"><strong id="live-proof-title"></strong><button type="button" class="lp-close" aria-label="교정 제안 닫기" title="닫기 (Esc)">×</button></div>' +
+      '<div id="live-proof-message"></div><div class="lp-options"></div><button type="button" class="lp-ignore"></button>';
+    const status = document.createElement("div");
+    status.className = "lp-status";
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    editor.setAttribute("aria-keyshortcuts", "Alt+Enter");
+    document.body.append(popup, status);
+    const options = popup.querySelector(".lp-options"), ignore = popup.querySelector(".lp-ignore");
+    const forbidden = '.locked,[contenteditable="false"],.trk-del,[data-formula],.mg-endnotes,.mg-ai-draft,[data-note],code,pre';
+    let current = null, pendingNative = null;
+
+    function stamp(range, original) {
+      const {startContainer: a, startOffset: i, endContainer: b, endOffset: j} = range;
+      return {range, original, turn: doc.turn, a, i, b, j};
+    }
+    function valid(s) {
+      if (!s || proofComposing || s.turn !== doc.turn || doc.settings.readOnly || !editor.contains(s.a) || !editor.contains(s.b)) return false;
+      const r = s.range;
+      return r.startContainer === s.a && r.startOffset === s.i && r.endContainer === s.b && r.endOffset === s.j &&
+        !s.a.parentElement?.closest(forbidden) && !s.b.parentElement?.closest(forbidden) && r.toString() === s.original;
+    }
+    function hit(range, x, y) {
+      if (!range || x == null || y == null || !editor.contains(range.commonAncestorContainer)) return null;
+      for (const raw of range.getClientRects()) {
+        const r = scaledEditorRect(raw);
+        if (r.width && r.height && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom + 4) return r;
+      }
+      return null;
+    }
+    function at(caret, x, y) {
+      if (!ui.proof || !caret || proofComposing || !editor.contains(caret.startContainer)) return null;
+      const match = point => point && proofIssues.find(issue =>
+        issue.range.isPointInRange(point.startContainer, point.startOffset) &&
+        (x == null || hit(issue.range, x, y)) && valid(issue.target));
+      return match(caret) || (x != null && match(document.caretRangeFromPoint(x, y - 4))) || null;
+    }
+    function nativeAt(caret, x, y, word) {
+      const node = caret?.startContainer;
+      if (!ui.proof || !editor.spellcheck || node?.nodeType !== 3 || !editor.contains(node) || node.parentElement.closest(forbidden)) return null;
+      // 한 낱말이 한글의 글자 모양별 span 여러 개에 걸칠 수 있다.
+      const block = node.parentElement.closest("p,div,h1,h2,h3,h4,h5,h6,li,blockquote,td,th") || editor;
+      const group = proofRuns(block).find(g => g.parts.some(p => p.node === node));
+      if (!group) return null;
+      const offset = group.parts.find(p => p.node === node).start + caret.startOffset;
+      const part = window.KoreanProofing.wordAt(group.text, offset);
+      if (!part || (word && part.word !== word)) return null;
+      const range = rangeFor(group.parts, part.start, part.end);
+      if (x != null && !hit(range, x, y)) return null;
+      return stamp(range, part.word);
+    }
+    function close(restore = false) {
+      pendingNative = null;
+      if (!current) return;
+      const focused = popup.contains(document.activeElement);
+      current = null;
+      popup.hidden = true;
+      status.textContent = "";
+      if (restore && focused) editor.focus({preventScroll:true});
+    }
+    function place() {
+      if (!current) return;
+      if (!valid(current.target)) { close(); return; }
+      const viewport = window.visualViewport;
+      const left = (viewport?.offsetLeft || 0) + 8, top = (viewport?.offsetTop || 0) + 8;
+      const width = (viewport?.width || window.innerWidth) - 16, height = (viewport?.height || window.innerHeight) - 16;
+      const right = left + width, bottom = top + height;
+      const areas = [...current.target.range.getClientRects()].map(scaledEditorRect);
+      const anchor = areas[current.line] || areas[0];
+      const view = canvas.getBoundingClientRect();
+      if (!anchor || anchor.bottom < Math.max(view.top, top) || anchor.top > Math.min(view.bottom, bottom) ||
+          anchor.right < Math.max(view.left, left) || anchor.left > Math.min(view.right, right)) { close(); return; }
+      popup.style.maxWidth = width + "px";
+      popup.style.maxHeight = height + "px";
+      const w = popup.offsetWidth, h = popup.offsetHeight;
+      const below = anchor.bottom + 8;
+      const y = below + h <= bottom || bottom - anchor.bottom >= anchor.top - top ? below : anchor.top - h - 8;
+      popup.style.left = Math.max(left, Math.min(right - w, anchor.left)) + "px";
+      popup.style.top = Math.max(top, Math.min(bottom - h, y)) + "px";
+    }
+    function open({range, original, label, message, suggestions = [], onPick, onIgnore, ignoreLabel, x, y, keyboard = false, owner = "automatic"}) {
+      if (!range || sheet.open) return false;
+      const target = stamp(range, original ?? range.toString());
+      if (!valid(target)) return false;
+      const rect = hit(range, x, y);
+      const line = rect ? [...range.getClientRects()].findIndex(raw => {
+        const r = scaledEditorRect(raw);
+        return r.left === rect.left && r.top === rect.top;
+      }) : 0;
+      close();
+      hideSelbar();
+      const words = [...new Set(suggestions.filter(s => typeof s === "string" && s !== target.original))];
+      current = {target, line, onPick, onIgnore, owner};
+      $("live-proof-title").textContent = (label || "교정") + " · " + target.original;
+      $("live-proof-message").textContent = message || (words.length ? "추천어를 누르면 바로 바뀝니다." : "추천어가 없습니다.");
+      options.replaceChildren();
+      for (const text of words) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "lp-pick";
+        button.textContent = text || "삭제";
+        button.dataset.value = text;
+        button.setAttribute("aria-label", text ? "추천어 적용 · " + text : "해당 글 삭제");
+        options.append(button);
+      }
+      ignore.hidden = !onIgnore;
+      ignore.textContent = ignoreLabel || "이 문서에서 무시";
+      popup.hidden = false;
+      popup.scrollTop = 0;
+      place();
+      if (!current) return false;
+      status.textContent = $("live-proof-title").textContent + ". " + (words.length ? "추천어 " + words.join(", ") + ". " + shortcutLabel("Alt+Enter") + "로 선택" : $("live-proof-message").textContent);
+      if (keyboard) (options.firstElementChild || popup.querySelector(".lp-close")).focus({preventScroll:true});
+      return true;
+    }
+    function stale() { toast("글이 바뀌었어요. 밑줄을 다시 눌러 주세요.", "warn"); refreshProof(); }
+    function apply(target, replacement, group = false) {
+      if (!valid(target) || !ui.proof || typeof replacement !== "string" || replacement === target.original || !window.MGFind?.writeRange) {
+        if (!group) stale();
+        return false;
+      }
+      const {range, original} = target;
+      const edit = window.KoreanProofing.edit(original, replacement);
+      const root = range.commonAncestorContainer;
+      const parts = root.nodeType === 3 ? [{ node:root, start:0, end:root.length }] : textRuns(root).parts;
+      const r = new Range();
+      const start = parts.find(p => p.node === range.startContainer);
+      if (!start) return false;
+      const base = start.start + range.startOffset;
+      const a = edit.start === original.length ? parts.find(p => p.node === range.endContainer) : parts.find(p => p.end > base + edit.start);
+      const b = parts.find(p => p.end >= base + edit.end);
+      if (!a || !b) return false;
+      r.setStart(a.node, base + edit.start - a.start);
+      if (edit.start === edit.end) r.collapse(true);
+      else r.setEnd(b.node, base + edit.end - b.start);
+      if (r.toString() !== original.slice(edit.start,edit.end)) { if (!group) stale(); return false; }
+      if (!group) record();
+      const caret = window.MGFind.writeRange(r, edit.text);
+      if (!group) {
+        if (caret && editor.contains(caret.node)) {
+          const after = new Range();
+          after.setStart(caret.node, caret.offset);
+          after.collapse(true);
+          selectRange(after);
+        }
+        commit(); refreshProof();
+      }
+      return true;
+    }
+    function dismiss(issue) {
+      if (!valid(issue.target)) return;
+      ui.ignoredProof.add(issue.type + "\n" + issue.original);
+      refreshProof();
+    }
+    // 시스템 사전은 한글 또는 영문 낱말 한 개만 검사한다. 계정명·번호·섞어 쓴 코드는 건너뛴다.
+    function nativePicks(word) {
+      const spell = window.MG.host.spell;
+      if (!spell || !/^(?:[가-힣]{1,60}|[A-Za-z]{1,60})$/.test(word)) return [];
+      const clean = rows => Array.isArray(rows) ? [...new Set(rows.filter(s => typeof s === "string" && s.trim() && s !== word && s.length <= 120))].slice(0,6) : [];
+      try {
+        const direct = clean(spell.suggest?.(word));
+        if (direct.length || !spell.suggestAsync) return direct;
+        return Promise.resolve(spell.suggestAsync(word)).then(clean, () => []);
+      } catch { return []; }
+    }
+    function sameSelection(request) {
+      const sel = getSelection();
+      return sel.isCollapsed && sel.anchorNode === request.node && sel.anchorOffset === request.offset && request.focus === document.activeElement;
+    }
+    function offer(caret, x, y, keyboard = false) {
+      if (proofComposing || doc.settings.readOnly || sheet.open || window.MGClipboard?.activeCells()) return false;
+      if (window.MGAIProof?.offerAt?.(caret, x, y, keyboard)) return true;
+      if (!ui.proof) return false;
+      const issue = at(caret, x, y);
+      if (issue) return showProofFix(issue, x, y, keyboard);
+      const spell = window.MG.host.spell;
+      if (!spell?.suggest && !spell?.suggestAsync) return false;
+      const target = nativeAt(caret, x, y);
+      if (!target) return false;
+      const show = suggestions => !!suggestions.length && open({ ...target, x, y, keyboard, label:"맞춤법 · 시스템 사전", suggestions,
+        onPick: word => apply(target, word), onIgnore: spell.addWord && (() => spell.addWord(target.original)), ignoreLabel:"사전에 추가" });
+      const picks = nativePicks(target.original);
+      if (Array.isArray(picks)) return show(picks);
+      const sel = getSelection();
+      const request = {target, node:sel.anchorNode, offset:sel.anchorOffset, focus:document.activeElement};
+      pendingNative = request;
+      picks.then(suggestions => {
+        if (request !== pendingNative) return;
+        pendingNative = null;
+        if (current || sheet.open || !ui.proof || !editor.spellcheck || document.hidden || !document.hasFocus() ||
+            !sameSelection(request) || !valid(target) || window.MGClipboard?.activeCells() || (!keyboard && !hit(target.range,x,y))) return;
+        if (window.MGAIProof?.offerAt?.(caret, x, y, keyboard)) return;
+        const issue = at(caret, x, y);
+        if (issue) showProofFix(issue, x, y, keyboard);
+        else show(suggestions);
+      });
+      return true;
+    }
+    popup.addEventListener("pointerdown", e => { if (e.target.closest("button")) e.preventDefault(); });
+    popup.addEventListener("click", e => {
+      const button = e.target.closest("button");
+      const entry = current;
+      if (!button || !entry) return;
+      close(true);
+      if (button.matches(".lp-close")) return;
+      if (!valid(entry.target)) { stale(); return; }
+      if (button === ignore) entry.onIgnore?.();
+      else if (button.matches(".lp-pick")) entry.onPick?.(button.dataset.value);
+    });
+    editor.addEventListener("click", e => {
+      if (e.defaultPrevented || e.button !== 0 || e.detail > 1 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey ||
+          !getSelection().isCollapsed || e.target.closest("a,[data-note],img,button,input,textarea,.mg-shape,.mg-chart")) return;
+      offer(document.caretRangeFromPoint(e.clientX, e.clientY), e.clientX, e.clientY);
+    });
+    document.addEventListener("keydown", e => {
+      pendingNative = null;
+      if (e.isComposing || e.defaultPrevented || sheet.open) return;
+      const inside = popup.contains(e.target);
+      const shortcut = e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.key === "Enter";
+      if (!current && shortcut && editor.contains(e.target)) {
+        const caret = activeRange();
+        if (!caret?.collapsed || !offer(caret, null, null, true)) return;
+      } else if (!current) return;
+      else if (e.key === "Escape") close(true);
+      else if (shortcut) (options.firstElementChild || popup.querySelector(".lp-close")).focus({preventScroll:true});
+      else if (inside && (e.key === "Enter" || e.key === " ")) {
+        if (!e.repeat) e.target.closest("button")?.click();
+      }
+      else if (inside && ["ArrowDown","ArrowUp","ArrowLeft","ArrowRight","Home","End"].includes(e.key)) {
+        const buttons = [...popup.querySelectorAll("button:not([hidden])")];
+        const i = buttons.indexOf(e.target);
+        const delta = /Down|Right/.test(e.key) ? 1 : -1;
+        const index = e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : (i + delta + buttons.length) % buttons.length;
+        buttons[index].focus({preventScroll:true});
+        buttons[index].scrollIntoView({block:"nearest"});
+      } else { if (!inside && !["Shift","Control","Alt","Meta"].includes(e.key)) close(); return; }
+      e.preventDefault(); e.stopImmediatePropagation();
+    }, true);
+    for (const name of ["pointerdown","focusin","contextmenu"]) document.addEventListener(name, e => {
+      pendingNative = null;
+      if (current && !popup.contains(e.target) && (name !== "focusin" || !editor.contains(e.target))) close();
+    }, true);
+    for (const name of ["beforeinput","input","compositionstart"]) editor.addEventListener(name, () => close(), true);
+    document.addEventListener("selectionchange", () => { if (pendingNative && !sameSelection(pendingNative)) pendingNative = null; });
+    document.addEventListener("visibilitychange", () => { if (document.hidden) close(); });
+    document.addEventListener("mg:history", e => {
+      if (e.detail?.restored || (current && !valid(current.target)) || (pendingNative && !valid(pendingNative.target))) close();
+    });
+    window.addEventListener("blur", () => close());
+    canvas.addEventListener("scroll", place, {passive:true});
+    window.addEventListener("resize", place);
+    window.visualViewport?.addEventListener("resize", place);
+    window.visualViewport?.addEventListener("scroll", place);
+    return { open, close, closeFor: owner => { if (current?.owner === owner || (owner === "automatic" && pendingNative)) close(); },
+      hit, stamp, valid, at, nativeAt, nativePicks, apply, dismiss };
+  })();
   // 미니 도구창 '맞춤법': 고른 글의 규칙 교정 제안을 보여 주고, AI가 연결돼 있으면 AI 맞춤법 검사도 연다
   function selbarProof() {
     const r = ui.lastRange && !ui.lastRange.collapsed ? ui.lastRange.cloneRange() : null;
@@ -2988,20 +3346,18 @@
       onSubmit: () => {
         if (!fixes.length) return;
         let n = 0;
-        for (const i of [...fixes].reverse()) if (i.range.toString() === i.original) { selectRange(i.range); exec("insertText", i.replacement); n++; }
+        record();
+        for (const i of [...fixes].reverse()) if (liveProof.apply(i.target, i.replacement, true)) n++;
+        if (n) { commit(); refreshProof(); }
         toast(`${n}곳을 고쳤어요.`);
       },
     });
     sheetForm.querySelectorAll("[data-issue]").forEach((b) => (b.onclick = () => { const i = issues[Number(b.dataset.issue)]; closeSheet().then(() => { selectRange(i.range, true); showProofFix(i); }); }));
   }
-  function showProofFix(issue, x, y) {
-    if (!issue || !editor.contains(issue.range.startContainer)) return;
-    const rect = issue.range.getBoundingClientRect();
-    showMenu(document.body, [
-      { html: `<div class="pm-title">${esc(proofLabels[issue.type])} · ${esc(issue.message)}</div>` },
-      { label: issue.replacement, icon: "check", run: () => { if (issue.range.toString() === issue.original) { selectRange(issue.range); exec("insertText", issue.replacement); } } },
-      { label: "이 문서에서 무시", icon: "eyeOff", run: () => { ui.ignoredProof.add(`${issue.type}\n${issue.original}`); refreshProof(); } },
-    ], { at: x != null ? { left: x, right: x, top: y, bottom: y, width: 0 } : rect });
+  function showProofFix(issue, x, y, keyboard = false) {
+    if (!issue || !liveProof.valid(issue.target)) return false;
+    return liveProof.open({ ...issue, x, y, keyboard, label:proofLabels[issue.type], suggestions:[issue.replacement],
+      onPick: word => liveProof.apply(issue.target, word), onIgnore: () => liveProof.dismiss(issue) });
   }
 
   // ---------------------------------------------------------------- 찾기·바꾸기
@@ -4246,6 +4602,89 @@
     clearTimeout(selbarTimer);
     selbarTimer = setTimeout(placeSelbar, 180);
   });
+  let paragraphBreak = null;
+  function prepareParagraphBreak(r) {
+    const cell = getBlock(r.startContainer);
+    if (!cell || !r.collapsed || cell.closest(".locked,[contenteditable=false],.mg-temp,.inline-note")) return;
+    // 칸에 직접 쓴 글은 Chromium에서 Enter마저 <br>가 된다. 줄바꿈과 구분해 문단으로 나눈다.
+    if (cell.matches("td,th")) {
+      const { startContainer: node, startOffset: offset } = r;
+      if (node === cell && cell.querySelector(blockBoundary)) return;
+      wrapCellText(cell);
+      if (node === cell) r.setStart(cell.firstElementChild, Math.min(offset, cell.firstElementChild.childNodes.length));
+      else r.setStart(node, offset);
+      r.collapse(true);
+      selectRange(r);
+    }
+    const block = getBlock(r.startContainer);
+    if (!block?.matches("p,h1,h2,h3,h4,h5,h6")) return;
+    const at = formatElement(r);
+    const size = Math.round(parseFloat(getComputedStyle(at).fontSize) * 75) / 100;
+    paragraphBreak = { block, size, turn: doc.turn, previous: block.previousElementSibling, following: block.nextElementSibling };
+  }
+  function captionInfo(p) {
+    if (!p?.dataset.hwpCaption) return null;
+    try { return JSON.parse(p.dataset.hwpCaption); } catch { return null; }
+  }
+  function splitCaption(left, right) {
+    const a = captionInfo(left), b = captionInfo(right);
+    if (!a || !b || a.kind !== b.kind || a.side !== b.side || (a.index || 0) !== (b.index || 0)) return;
+    let index = Number(a.index) || 0;
+    // 저장 시 개체와 연속된 캡션 문단을 index 순서로 묶는다.
+    for (let p = right; p; p = p.nextElementSibling) {
+      const info = captionInfo(p);
+      if (!info || info.kind !== a.kind || info.side !== a.side || Number(info.index || 0) !== index) break;
+      p.dataset.hwpCaption = JSON.stringify({ ...info, index: ++index });
+    }
+  }
+  function finishParagraphBreak(before) {
+    if (!before || before.turn !== doc.turn || !editor.contains(before.block)) return;
+    const r = activeRange(), source = before.block;
+    let next = r?.collapsed && getBlock(r.startContainer);
+    if (!next || source.parentElement !== next.parentElement) return;
+    const copy = next === source ? source.previousElementSibling : next;
+    if (!copy || copy === before.previous || copy === before.following || !copy.matches("p,h1,h2,h3,h4,h5,h6")) return;
+    if (source.id && copy.id === source.id) copy.removeAttribute("id");
+    for (const key of ["bookmark","mgSectionStart","tocEntry"]) if (copy.dataset[key] != null && copy.dataset[key] === source.dataset[key]) delete copy.dataset[key];
+    copy.classList.remove("hwp-overflow-blank");
+    source.classList.remove("hwp-overflow-blank");
+    splitCaption(next.previousElementSibling, next);
+    // 문단 중간을 나눈 경우 뒤쪽 글의 지정 모양과 스타일을 바꾸지 않는다.
+    if (next === source || !blankParagraph(next) || next.textContent || next.querySelectorAll("br").length > 1) return;
+    const match = /\bdoc-style-han-(\d+)\b/.exec(source.className);
+    const id = match ? Number(match[1]) : source.classList.contains("caption") ? 21 : 0;
+    const styles = doc.settings.hwpStyles;
+    const linked = styles?.[id]?.next;
+    const importedHeading = source.matches("h1,h2,h3,h4,h5,h6") && (match || source.dataset.hwpLine || source.dataset.tocOutline || source.style.lineHeight);
+    if ((match || importedHeading || source.matches("p:not(.doc-subtitle,.paper-deck,.paper-kicker)"))
+        && linked !== id && Number.isInteger(linked) && linked !== 12 && styles?.[linked]?.html
+        && applyTemplate(next, linked, styles[linked].html)) {
+      // 직전 문단의 인라인 모양이 연결된 스타일보다 우선하지 않게 빈 줄의 자리표만 남긴다.
+      next.replaceChildren(document.createElement("br"));
+      r.setStart(next, 0); r.collapse(true); selectRange(r);
+      return;
+    }
+    // 한글에서 가져온 개요 제목은 Chromium이 일반 p로 바꿔도 원래 문단 모양을 이어 간다.
+    if (importedHeading && source.tagName !== next.tagName) {
+      const heading = source.cloneNode(false);
+      heading.removeAttribute("id");
+      for (const key of ["bookmark","mgSectionStart","tocEntry"]) delete heading.dataset[key];
+      heading.append(...next.childNodes);
+      next.replaceWith(heading);
+      next = heading;
+      const br = next.querySelector("br");
+      if (br) r.setStartBefore(br); else r.setStart(next, 0);
+      r.collapse(true); selectRange(r);
+    } else if (source.tagName !== next.tagName) return;
+    // 새 빈 문단의 높이는 앞 문단의 첫 글자 크기 대신 Enter 직전 글자 크기로 결정한다.
+    const pt = before.size;
+    if (pt && Math.abs(parseFloat(getComputedStyle(next).fontSize) * .75 - pt) > .01) {
+      next.style.fontSize = pt + "pt";
+      const at = formatElement(r);
+      if (at !== next && Math.abs(parseFloat(getComputedStyle(at).fontSize) * .75 - pt) > .01) at.style.fontSize = pt + "pt";
+    }
+    rememberRange();
+  }
   // 서로 다른 글꼴의 경계에서 Enter를 누르면 Chromium은 오른쪽 글꼴로 이동한다.
   // 왼쪽에서 직접 지정한 글자 모양은 다음 입력에만 이어 주고 뒤에 있던 글은 유지한다.
   function carryFontAcrossBreak(range) {
@@ -4268,13 +4707,22 @@
     }
     if (style.font || style.size || style.weight) typingFont = { node: range.startContainer, offset: range.startOffset, style };
   }
-  function finishTypingFont(data, newline = false) {
+  function finishTypingFont(data, type) {
     if (!typingFont) return;
     const { style } = typingFont;
     typingFont = null;
     const r = activeRange();
     if (!r?.collapsed || doc.settings.readOnly || formatElement(r).closest(".locked,[contenteditable=false]")) return;
-    if (newline) {
+    if (type === "insertParagraph" || type === "insertLineBreak") {
+      // Shift+Enter 끝의 두 번째 br만 빈 줄의 자리표다. 이전 줄이나 뒤에 남은 글은 건드리지 않는다.
+      const end = type === "insertLineBreak" && r.startContainer.childNodes[r.startOffset];
+      if (end?.nodeName === "BR" && end.previousSibling?.nodeName === "BR" && !end.nextSibling) {
+        const span = document.createElement("span");
+        paintFont(span, style);
+        end.replaceWith(span); span.append(end);
+        r.setStartBefore(end); r.collapse(true); selectRange(r);
+        return;
+      }
       const blank = blankSizeBlock(r);
       if (blank) paintBlankFont(blank, style);
       else typingFont = { node: r.startContainer, offset: r.startOffset, style };
@@ -4291,8 +4739,11 @@
     rememberRange();
   }
   editor.addEventListener("input", (e) => {
+    const before = paragraphBreak;
+    paragraphBreak = null;
     if (!e.isComposing && !proofComposing) {
-      finishTypingFont(e.data, e.inputType === "insertParagraph" || e.inputType === "insertLineBreak");
+      if (e.inputType === "insertParagraph") finishParagraphBreak(before);
+      finishTypingFont(e.data, e.inputType);
       if (e.data && /^(insertText|insertCompositionText|insertReplacementText)$/.test(e.inputType)) window.MGHwpChar.formatText(activeRange()?.startContainer);
     }
     changed(!proofComposing); hideSelbar();
@@ -4315,8 +4766,17 @@
     refreshDocument();
   });
   editor.addEventListener("beforeinput", (e) => {
+    paragraphBreak = null;
     if (typingFont && !proofComposing && (!pendingFont(activeRange()) || !/^(insertText|insertParagraph|insertLineBreak|insertCompositionText)$/.test(e.inputType))) typingFont = null;
-    if (!typingFont && !e.defaultPrevented && !e.isComposing && (e.inputType === "insertParagraph" || e.inputType === "insertLineBreak")) carryFontAcrossBreak(activeRange());
+    if (!e.defaultPrevented && !e.isComposing && !proofComposing && !doc.settings.readOnly && (e.inputType === "insertParagraph" || e.inputType === "insertLineBreak")) {
+      const r = activeRange();
+      if (!r) return;
+      // 바로 전에 조합을 끝낸 한글도 줄바꿈 한 번의 실행 취소로 사라지지 않게 한다.
+      if (history.timer) record(); else captureHistorySelection();
+      if (!typingFont) carryFontAcrossBreak(r);
+      if (e.inputType === "insertParagraph") prepareParagraphBreak(r);
+      return;
+    }
     if (e.inputType === "historyUndo") { e.preventDefault(); undo(); }
     else if (e.inputType === "historyRedo") { e.preventDefault(); redo(); }
     else captureHistorySelection();
@@ -4346,8 +4806,8 @@
   editor.addEventListener("contextmenu", (e) => {
     refreshProof();
     const caret = document.caretRangeFromPoint(e.clientX, e.clientY);
-    const issue = caret && proofIssues.find(({ range }) => range.isPointInRange(caret.startContainer, caret.startOffset));
-    if (issue) { e.preventDefault(); showProofFix(issue, e.clientX, e.clientY + 4); }
+    const issue = liveProof.at(caret, e.clientX, e.clientY);
+    if (issue) { e.preventDefault(); showProofFix(issue, e.clientX, e.clientY); }
   });
   canvas.addEventListener("scroll", () => { if (!selbar.hidden) placeSelbar(); markOutline(); }, { passive: true });
   // Ctrl+휠·터치패드 핀치: 움직인 만큼 비례해서(휠 한 칸 ≈ 10%), 마우스가 가리키는 곳을 그 자리에 둔 채 확대한다(한글처럼).
@@ -4705,11 +5165,11 @@
     renderPage, refreshDocument, pageSize, setZoom, fitZoom, documentRect, scaledEditorRect, setInspector, setSidebar, togglePanel, openFind, closeFind,
     getPageView, setPageView, pageSlot, pageViewRowLimit:wrappedColumns ? 8 : 1, displayedPaperWidth, displayedPaperHeight, setSpread, spreadActive, spreadPitchX, spreadPageCount, pageAtPoint, numberText,
     showMenu, showMarginMenu, hidePopover, openSheet, closeSheet, simpleSheet, sheetError, applyStyle, styleParagraph, setFontSize, stepFontSize, blankSizeBlock, setLineHeight, setMark, markState, reflectMark, reflectFormat, captureViewport, restoreViewport, focusWithoutScroll,
-    newDoc, openDoc, saveDoc, get saving() { return !!pendingSave; }, exportDoc, printDoc, about, docHTML, encryptText, textRuns, rangeFor, textBlocks, refreshProof, proofIssues: () => proofIssues,
+    newDoc, openDoc, saveDoc, get saving() { return !!pendingSave; }, exportDoc, printDoc, about, docHTML, encryptText, textRuns, rangeFor, textBlocks, refreshProof, liveProof, proofIssues: () => proofIssues,
     tablePicker, insertChart, shapeMenu, insertNote, insertLink, insertFormula, insertSymbol, insertImage, renumberNotes, pageBreak, privacyCheck, proofList, notesList,
     undo, redo, commit, record, history, settle,
     runAI, polishSelection, openAISetup, modelStorageRow, loadAIStatus, renderMarkdownLite, menus, actions, welcome, loadDocument, placeSelbar, hideSelbar,
-    refreshFontChoices: fillFontSelect, reflectFontFamily, applyFontChoice, pendingFont, boldState, objectFontSelection, setObjectFont, pickedCells, inPickedCells,
+    refreshFontChoices: fillFontSelect, refreshStyleChoices, reflectFontFamily, applyFontChoice, pendingFont, boldState, objectFontSelection, setObjectFont, pickedCells, inPickedCells,
   };
   window.__mg = window.MG;
   const startApp = () => start().catch((err) => { console.error(err); toast(err.message || "시작하지 못했어요.", "warn"); });

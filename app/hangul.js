@@ -509,6 +509,7 @@
         heading: { type: hd.a.type || "NONE", id: num(hd.a.idRef), level: num(hd.a.level) },
         // HWPX KEEP_WORD is Hancom's character-wrap setting for non-Latin text.
         keepWord: bs.a.breakNonLatinWord === "BREAK_WORD",
+        keepNext: /^(1|true)$/i.test(bs.a.keepWithNext || ""),
         latinBreak: ["KEEP_WORD", "HYPHENATION", "BREAK_WORD"].includes(bs.a.breakLatinWord) ? bs.a.breakLatinWord : "KEEP_WORD",
       };
     }
@@ -991,6 +992,7 @@
           const lsType = ["PERCENT", "FIXED", "BETWEEN_LINES", "AT_LEAST"][hasNew ? (a3 & 31) : (a1 & 3)] || "PERCENT";
           const headType = ["NONE", "OUTLINE", "NUMBER", "BULLET"][(a1 >> 23) & 3];
           doc.paraShapes.push({ align: ALIGN_HWP[(a1 >> 2) & 7] || "JUSTIFY", left: left / 2, right: right / 2, indent: indent / 2, prev: prev / 2, next: next / 2,
+            keepNext: !!(a1 & (1 << 17)),
             ls: { type: lsType, value: lsType === "PERCENT" ? ls : ls / 2 }, heading: { type: headType, id: nb, level: (a1 >> 25) & 7 }, keepWord: !((a1 >> 7) & 1), latinBreak: ["KEEP_WORD", "HYPHENATION", "BREAK_WORD"][(a1 >> 5) & 3] || "KEEP_WORD" });
           break;
         }

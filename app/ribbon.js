@@ -276,13 +276,18 @@
   function paraShapeDialog() {
     const b = selectedBlocks()[0];
     const cs = b ? getComputedStyle(b) : null;
-    const pt = (px) => Math.round((parseFloat(px) || 0) * 0.75 * 10) / 10;
-    const fs = cs ? parseFloat(cs.fontSize) : 14.67;
+    const pt = px => Number(((parseFloat(px) || 0) * .75).toFixed(2));
+    const valuePt = prop => b?.style[prop].endsWith("pt") ? parseFloat(b.style[prop]) : pt(cs?.[prop]);
+    const leftOf = style => Number((pt(style.marginLeft) + pt(style.paddingLeft) + Math.min(0, pt(style.textIndent))).toFixed(2));
+    const points = pt(cs?.fontSize) || 10;
     const indent = cs ? parseFloat(cs.textIndent) || 0 : 0;
-    const left = cs ? pt(cs.marginLeft) + pt(cs.paddingLeft) + Math.min(0, pt(cs.textIndent)) : 0;
-    const fixed = /^\d+(?:\.\d+)?(?:pt|px)$/i.test(b?.style.lineHeight || "");
-    const percent = cs && cs.lineHeight !== "normal" ? Math.round(parseFloat(cs.lineHeight) / fs * 100) : 170;
-    const fixedPt = Number((parseFloat(cs?.lineHeight || "0") * 0.75).toFixed(2)) || 16;
+    const left = cs ? leftOf(cs) : 0;
+    const spacing = window.MGSpacing;
+    const current = spacing.read(b);
+    const min = mode => mode === "percent" ? 10 : mode === "between" ? 0 : 1;
+    const max = mode => mode === "percent" ? 1000 : 720;
+    const dirty = new Set();
+    let original;
     const cur = alignOf(b);
     MG.openSheet({
       wide: true,
@@ -293,16 +298,17 @@
           <label class="field"><span>오른쪽 여백 (pt)</span><input class="input" name="mr" type="number" step="any" min="0" max="200" value="${cs ? pt(cs.marginRight) : 0}"></label>
           <label class="field"><span>첫 줄</span><select class="select" name="first"><option value="none"${!indent ? " selected" : ""}>보통</option><option value="indent"${indent > 0 ? " selected" : ""}>들여쓰기</option><option value="hang"${indent < 0 ? " selected" : ""}>내어쓰기</option></select></label>
           <label class="field"><span>첫 줄 값 (pt)</span><input class="input" name="fv" type="number" step="any" min="0" max="100" value="${Math.abs(pt(indent)) || 20}"></label>
-          <label class="field"><span>줄 간격 방식</span><select class="select" name="line-mode"><option value="percent"${fixed ? "" : " selected"}>글자 크기 기준 (%)</option><option value="fixed"${fixed ? " selected" : ""}>고정 값 (pt)</option></select></label>
-          <label class="field"><span>줄 간격</span><input class="input" name="lh" type="number" step="any" min="${fixed ? 1 : 10}" max="${fixed ? 720 : 1000}" value="${fixed ? fixedPt : percent}"></label>
-          <label class="field"><span>문단 위 (pt)</span><input class="input" name="mt" type="number" step="any" min="0" max="100" value="${cs ? pt(cs.marginTop) : 0}"></label>
-          <label class="field"><span>문단 아래 (pt)</span><input class="input" name="mb" type="number" step="any" min="0" max="100" value="${cs ? pt(cs.marginBottom) : 0}"></label>
+          <label class="field"><span>줄 간격 방식</span><select class="select" name="line-mode">${Object.entries(spacing.labels).map(([mode,label]) => `<option value="${mode}"${current.mode === mode ? " selected" : ""}>${label} (${mode === "percent" ? "%" : "pt"})</option>`).join("")}</select></label>
+          <label class="field"><span>줄 간격</span><input class="input" name="lh" type="number" step="any" min="${min(current.mode)}" max="${max(current.mode)}" value="${current.value}"></label>
+          <label class="field"><span>문단 위 (pt)</span><input class="input" name="mt" type="number" step="any" min="0" max="4099" value="${valuePt("marginTop")}"></label>
+          <label class="field"><span>문단 아래 (pt)</span><input class="input" name="mb" type="number" step="any" min="0" max="4099" value="${valuePt("marginBottom")}"></label>
         </div>
         <div class="para-preview" id="ps-preview"><div class="pp-ghost"></div><div class="pp-text"></div><div class="pp-ghost"></div></div>`) + sheetFoot("적용"),
       onOpen: (f) => {
-        let align = cur;
+        original = new FormData(f);
+        let align = cur, priorMode = current.mode;
         const seg = f.querySelector("#ps-align");
-        seg.onclick = (e) => { const x = e.target.closest("[data-v]"); if (!x) return; align = x.dataset.v; seg.querySelectorAll("button").forEach((y) => y.setAttribute("aria-pressed", y === x)); paint(); };
+        seg.onclick = (e) => { const x = e.target.closest("[data-v]"); if (!x) return; align = x.dataset.v; dirty.add("alignment"); seg.querySelectorAll("button").forEach((y) => y.setAttribute("aria-pressed", y === x)); paint(); };
         f._align = () => align;
         const pv = f.querySelector(".pp-text");
         pv.textContent = (b?.textContent || "").trim().slice(0, 160) || "문단 모양을 바꾸면 이 미리 보기에서 바로 보여요. 줄 간격과 여백, 첫 줄 들여쓰기가 어떻게 달라지는지 확인해 보세요.";
@@ -313,32 +319,44 @@
           const first = f.elements.first.value;
           pv.style.textIndent = first === "indent" ? `${v("fv")}pt` : first === "hang" ? `-${v("fv")}pt` : "0";
           pv.style.paddingLeft = "0";
-          pv.style.lineHeight = f.elements["line-mode"].value === "fixed" ? `${v("lh")}pt` : String(v("lh") / 100);
+          spacing.apply(pv, f.elements["line-mode"].value, v("lh"));
           pv.style.marginTop = `${v("mt")}pt`; pv.style.marginBottom = `${v("mb")}pt`;
         };
         f.elements["line-mode"].addEventListener("change", () => {
-          const isFixed = f.elements["line-mode"].value === "fixed";
-          const field = f.elements.lh;
+          const mode = f.elements["line-mode"].value, field = f.elements.lh;
           const prior = Number(field.value);
-          const points = fs * 0.75;
-          field.min = isFixed ? "1" : "10";
-          field.max = isFixed ? "720" : "1000";
-          const converted = prior > 0 ? (isFixed ? prior * points / 100 : prior * 100 / points) : (isFixed ? 16 : 170);
-          field.value = Number(Math.max(Number(field.min), Math.min(Number(field.max), converted)).toFixed(2));
+          const height = priorMode === "percent" ? points * prior / 100 :
+            priorMode === "between" ? points + prior : priorMode === "minimum" ? Math.max(points, prior) : prior;
+          const converted = mode === "percent" ? height * 100 / points : mode === "between" ? height - points : height;
+          field.min = min(mode);
+          field.max = max(mode);
+          field.value = Number(Math.max(min(mode), Math.min(max(mode), converted)).toFixed(2));
+          priorMode = mode;
         });
-        f.addEventListener("input", paint); f.addEventListener("change", paint); paint();
+        const edit = e => { if (e.target.name) dirty.add(e.target.name); paint(); };
+        f.addEventListener("input", edit); f.addEventListener("change", edit); paint();
       },
       onSubmit: (data) => {
         const align = sheetForm()._align();
-        const v = (n) => Number(data.get(n)) || 0;
-        eachBlock((blk) => {
-          setAlign(align, blk);
-          const first = data.get("first");
-          blk.style.marginLeft = `${v("ml") + (first === "hang" ? v("fv") : 0)}pt`; blk.style.marginRight = `${v("mr")}pt`;
-          blk.style.textIndent = first === "indent" ? `${v("fv")}pt` : first === "hang" ? `-${v("fv")}pt` : "";
-          blk.style.paddingLeft = "";
-          blk.style.lineHeight = data.get("line-mode") === "fixed" ? `${v("lh")}pt` : String(v("lh") / 100);
-          blk.style.marginTop = `${v("mt")}pt`; blk.style.marginBottom = `${v("mb")}pt`;
+        const v = n => Number(data.get(n)) || 0;
+        const changed = key => dirty.has(key) || data.get(key) !== original.get(key);
+        // 선택 범위에서 건드리지 않은 문단별 값은 그대로 둔다.
+        eachBlock(blk => {
+          if (dirty.has("alignment")) setAlign(align, blk);
+          if (changed("first") || changed("fv") || changed("ml")) {
+            const style = getComputedStyle(blk);
+            const oldIndent = pt(style.textIndent);
+            const first = changed("first") ? data.get("first") : oldIndent < 0 ? "hang" : oldIndent > 0 ? "indent" : "none";
+            const amount = changed("fv") || changed("first") ? v("fv") : Math.abs(oldIndent);
+            const base = changed("ml") ? v("ml") : leftOf(style);
+            blk.style.marginLeft = `${base + (first === "hang" ? amount : 0)}pt`;
+            blk.style.textIndent = first === "indent" ? `${amount}pt` : first === "hang" ? `-${amount}pt` : "0pt";
+            blk.style.paddingLeft = "";
+          }
+          if (changed("mr")) blk.style.marginRight = `${v("mr")}pt`;
+          if (changed("line-mode") || changed("lh")) spacing.apply(blk, data.get("line-mode"), v("lh"));
+          if (changed("mt")) blk.style.marginTop = `${v("mt")}pt`;
+          if (changed("mb")) blk.style.marginBottom = `${v("mb")}pt`;
         });
       },
     });
@@ -1650,7 +1668,7 @@
     document.documentElement.style.setProperty("--mg-text-swatch", color.text);
     MG.reflectMark();
     $("fb-style").value = "body";
-    $("fb-lh").value = "170";
+    window.MGSpacing.reflect(editor.querySelector(BLOCKS) || editor);
     // innerHTML로 복사한 선택 목록에는 열린 문서의 선택값이 복사되지 않는다.
     $("fb-font").value = $("font-family").value;
     $("fb-size").value = $("font-size").value || MG.doc.settings.baseSize;
@@ -1712,7 +1730,7 @@
     if (e.target.id === "fb-style") MG.applyStyle(e.target.value);
     else if (e.target.id === "fb-font") { $("font-family").value = e.target.value; $("font-family").dispatchEvent(new Event("change")); }
     else if (e.target.id === "fb-size") MG.setFontSize(e.target.value);
-    else if (e.target.id === "fb-lh") eachBlock((blk) => { blk.style.lineHeight = String(Number(e.target.value) / 100); });
+    else if (e.target.id === "fb-lh" && Number(e.target.value) > 0) eachBlock(blk => window.MGSpacing.apply(blk, "percent", Number(e.target.value)));
   });
   fmt.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.id === "fb-size") { e.preventDefault(); MG.setFontSize(e.target.value); if (!window.MGNotes?.selection()) editor.focus(); } });
 
@@ -1725,14 +1743,13 @@
       const block = MG.getBlock(r.startContainer);
       const el = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
       if (!$("fb-style")) return;
-      const st = MG.STYLES.find((s) => s.label === $("style-name").textContent);
-      if (st && document.activeElement?.id !== "fb-style") $("fb-style").value = st.id;
+      const id = $("style-name").dataset.styleId;
+      if (id && document.activeElement?.id !== "fb-style") $("fb-style").value = id;
       if (el && editor.contains(el)) {
         const cs = getComputedStyle(el);
         if (document.activeElement?.id !== "fb-size") $("fb-size").value = MG.pendingFont(r)?.size ?? Math.round(parseFloat(cs.fontSize) * 0.75 * 2) / 2;
         if (document.activeElement?.id !== "fb-font") $("fb-font").value = $("font-family").value;
-        const bcs = block ? getComputedStyle(block) : null;
-        if (bcs && document.activeElement?.id !== "fb-lh") { const v = bcs.lineHeight === "normal" ? 120 : Math.round(parseFloat(bcs.lineHeight) / parseFloat(bcs.fontSize) * 10) * 10; const sel = $("fb-lh"); if (![...sel.options].some((o) => Number(o.value) === v)) sel.insertAdjacentHTML("beforeend", `<option value="${v}">${v}</option>`); sel.value = String(v); }
+        window.MGSpacing.reflect(block);
       }
       for (const [cmd, k] of [["bold", "bold"], ["italic", "italic"], ["underline", "underline"], ["strikeThrough", "strike"]]) fmt.querySelector(`[data-fb="${k}"]`)?.setAttribute("aria-pressed", cmd === "bold" ? MG.boldState(r) : document.queryCommandState(cmd));
       const a = alignOf(block);
@@ -1784,6 +1801,7 @@
   window.addEventListener("resize", moveThumb);
   document.addEventListener("mg:ready", () => {
     renderFmt();
+    MG.refreshStyleChoices();
     reflect();
     document.dispatchEvent(new CustomEvent("mg:history"));
     if (prefs.theme !== "system") host.setTheme?.(prefs.theme);

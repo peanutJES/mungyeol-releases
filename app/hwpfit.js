@@ -98,7 +98,19 @@
     if (color && value !== "none") { if (el.style.getPropertyValue("--hwp-decoration-color") !== color) el.style.setProperty("--hwp-decoration-color", color); }
     else if (el.style.getPropertyValue("--hwp-decoration-color")) el.style.removeProperty("--hwp-decoration-color");
   }
+  const paragraph = "p,h1,h2,h3,h4,h5,h6,li,blockquote";
+  function fitGap(el) {
+    if (!el.matches(paragraph)) return;
+    const css = el.style;
+    const after = !css.paddingBottom && parseFloat(css.marginBottom) > 0 ? css.marginBottom : "";
+    if (css.getPropertyValue("--hwp-space-after") !== after) css.setProperty("--hwp-space-after", after);
+  }
+  function fitGaps(root) {
+    fitGap(root);
+    for (const el of root.querySelectorAll('[style*="margin"],[style*="--hwp-space-after"]')) fitGap(el);
+  }
   function fit(root = editor) {
+    fitGaps(root);
     fitNamedBold(root);
     const count = document.fonts?.size || 0;
     if (count !== fontCount) { fontCount = count; spaceWidths.clear(); }
@@ -204,6 +216,10 @@
   });
   // 되돌리기·붙여넣기로 새로 들어온 장평 낱말
   new MutationObserver((records) => {
+    for (const rec of records) {
+      if (rec.attributeName === "style") fitGap(rec.target);
+      for (const n of rec.addedNodes) if (n.nodeType === 1) fitGaps(n);
+    }
     for (const rec of records) {
       if (rec.type === "attributes") {
         if (rec.attributeName === "data-font-face") { later(); return; }

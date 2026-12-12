@@ -353,10 +353,12 @@
     state.run = null;
     if (run.id) host.ai.cancel?.(run.id);
     syncControls();
+    if (announce) markSuggestions();
     if (announce) setStatus(`검토를 중단했습니다. ${run.total}개 중 ${run.checked}개 확인.`, "cancelled");
   }
 
   function clearResults() {
+    removeSuggestions();
     used.hidden = true; used.textContent = "";
     state.proposals = [];
     list.replaceChildren();
@@ -366,6 +368,7 @@
   function finish(run, issue) {
     state.run = null;
     syncControls();
+    markSuggestions();
     const count = state.proposals.length;
     const summary = `${run.total}개 중 ${run.checked}개 확인${count ? ` · 제안 ${count}개` : ""}.`;
     if (issue) setStatus(`${issue.text} ${summary}`, issue.kind);
@@ -526,10 +529,11 @@
     finish(run);
   }
 
-  function resolve(proposal, minimal = false) {
+  function resolve(proposal, minimal = false, cache = null) {
     const { unit, start, end, change } = proposal;
-    if (state.turn !== MG.doc.turn || !editor.contains(unit.owner.block)) return null;
-    const current = segments(unit.owner.block);
+    if (state.turn !== MG.doc.turn || !editor.contains(unit.owner.block) || unit.owner.block.closest(BARRIER)) return null;
+    const current = cache?.get(unit.owner) || segments(unit.owner.block);
+    cache?.set(unit.owner, current);
     if (current.length !== unit.owner.text.length || current.some((segment, i) => segment.text !== unit.owner.text[i])) return null;
     const segment = current[unit.index];
     if (segment.text.slice(start, end) !== proposal.original) return null;
@@ -544,11 +548,51 @@
     return range;
   }
 
+  // 이미 검토를 마친 패널 결과만 본문에도 표시한다. 낱말을 누를 때 AI를 다시 호출하지 않는다.
+  let marked = [];
+  function removeSuggestions() {
+    marked = [];
+    CSS.highlights?.delete("ai-proof-suggestions");
+    MG.liveProof.closeFor("ai-proof");
+  }
+  function markSuggestions() {
+    if (panel.hidden || state.run || state.turn !== MG.doc.turn || MG.doc.settings?.readOnly || !CSS.highlights) {
+      removeSuggestions();
+      return;
+    }
+    const marks = new Highlight(), cache = new Map();
+    marked = [];
+    for (const proposal of state.proposals) {
+      if (proposal.row.dataset.state) continue;
+      const range = resolve(proposal, false, cache);
+      if (!range) { stale(proposal); continue; }
+      marks.add(range);
+      marked.push({ proposal, range });
+    }
+    if (marked.length) CSS.highlights.set("ai-proof-suggestions", marks);
+    else removeSuggestions();
+  }
+  function offerAt(caret, x, y, keyboard) {
+    if (!caret || panel.hidden || state.run || state.turn !== MG.doc.turn || MG.doc.settings?.readOnly || !marked.length) return false;
+    const lookup = point => point && marked.find(({range}) => range.isPointInRange(point.startContainer, point.startOffset) &&
+      (keyboard || MG.liveProof.hit(range, x, y)));
+    const hit = lookup(caret) || (!keyboard && lookup(document.caretRangeFromPoint(x, y - 4)));
+    if (!hit) return false;
+    const {proposal} = hit, range = resolve(proposal);
+    if (!range || proposal.row.dataset.state) { markSuggestions(); return false; }
+    if (!keyboard && !MG.liveProof.hit(range, x, y)) return false;
+    return MG.liveProof.open({ range, original:proposal.original, x, y, keyboard, owner:"ai-proof",
+      label:"AI " + MODES[state.mode].label, message:proposal.reason, suggestions:[proposal.replacement],
+      onPick: () => {
+        if (!panel.hidden && !state.run && state.proposals.includes(proposal)) applyProposal(proposal);
+      } });
+  }
   function moveTo(range) {
     if (host.platform === "android" && CSS.highlights) MG.ui.lastRange = range.cloneRange();
     else MG.selectRange(range);
-    const rect = range.getClientRects()[0];
-    if (!rect) return;
+    const first = range.getClientRects()[0];
+    if (!first) return;
+    const rect = MG.scaledEditorRect(first);
     const viewport = canvas.getBoundingClientRect();
     canvas.scrollBy({ top: rect.top - viewport.top - viewport.height * 0.33,
       left: rect.left < viewport.left || rect.right > viewport.right ? rect.left - viewport.left - 50 : 0, behavior: "instant" });
@@ -559,6 +603,8 @@
     proposal.row.dataset.state = "stale";
     proposal.row.querySelectorAll("button").forEach(b => { b.disabled = true; });
     proposal.note.textContent = "원문이 바뀌었습니다. 다시 검토해 주세요.";
+    MG.liveProof.closeFor("ai-proof");
+    CSS.highlights?.delete("ai-proof-focus");
   }
 
   function addProposal(proposal) {
@@ -594,7 +640,7 @@
   }
 
   function applyProposal(proposal) {
-    if (MG.doc.settings?.readOnly || proposal.row.dataset.state) return;
+    if (MG.doc.settings?.readOnly || panel.hidden || state.run || !state.proposals.includes(proposal) || proposal.row.dataset.state) return;
     const range = resolve(proposal, true);
     if (!range) { stale(proposal); return; }
     const { unit, start, end, change } = proposal;
@@ -631,6 +677,7 @@
       if (other.start >= end) { other.start += offset; other.end += offset; }
       else if (other.end > start) stale(other);
     }
+    markSuggestions();
   }
 
   function open(mode = "writing") {
@@ -654,6 +701,7 @@
     refreshProviders();
     MG.renderPage();
     syncControls();
+    markSuggestions();
     panel.querySelector("h2").tabIndex = -1;
     panel.querySelector("h2").focus({ preventScroll: true });
   }
@@ -663,6 +711,7 @@
     cancel();
     statusToken++; catalogToken++;
     panel.hidden = true;
+    removeSuggestions();
     workspace.classList.remove("with-ai-proof");
     CSS.highlights?.delete("ai-proof-focus");
     MG.renderPage();
@@ -706,6 +755,8 @@
   }
   editor.addEventListener("pointerup", rememberSelectedText);
   editor.addEventListener("keyup", rememberSelectedText);
+  // 직접 입력은 즉시, 스크립트 편집은 실행 취소 기록이 끝난 후 같은 문단의 원문을 다시 대조한다.
+  editor.addEventListener("input", () => { if (marked.length) markSuggestions(); });
   document.addEventListener("mg:history", event => {
     if (state.turn !== MG.doc.turn) {
       if (state.turn !== -1) {
@@ -721,10 +772,11 @@
     const restored = event.detail?.restored === true;
     const pending = restored && (state.run || ["clean", "partial", "success"].includes(status.dataset.state));
     if (restored) {
+      removeSuggestions();
       state.selection = null;
       cancel(false);
       syncControls();
-    }
+    } else if (!panel.hidden && state.proposals.length) queueMicrotask(markSuggestions);
     const invalid = state.proposals.filter(proposal => proposal.row.dataset.state !== "stale" &&
       (restored || !editor.contains(proposal.unit.owner.block)));
     if (!invalid.length && !pending) return;
@@ -733,5 +785,5 @@
     if (!state.run) setStatus("원문이 바뀌었습니다. 다시 검토해 주세요.", "stale");
   });
   document.addEventListener("mg:page", () => { if (!panel.hidden && state.turn !== MG.doc.turn) close(); });
-  window.MGAIProof = { open, close };
+  window.MGAIProof = { open, close, offerAt };
 })();

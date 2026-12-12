@@ -526,6 +526,20 @@ function cssLen(v, emPt, ref) {
     default: return n * PX;
   }
 }
+
+// Chromium은 calc 안의 pt를 px로 바꾸거나, 0pt를 더한 식을 1em으로 줄인다.
+// 사용자가 비율이나 고정값을 직접 지정했다면 남아 있는 예전 속성보다 그 값을 따른다.
+function relativeLine(v, raw) {
+  const min = /^max\(\s*1em\s*,\s*(\d+(?:\.\d+)?(?:px|pt))\s*\)$/i.exec(v);
+  const gap = /^calc\(\s*1em\s*\+\s*(\d+(?:\.\d+)?(?:px|pt))\s*\)$/i.exec(v);
+  if (min || gap) return { type: min ? "AT_LEAST" : "BETWEEN_LINES", value: clamp(R(cssLen((min || gap)[1])), 0, 409600) };
+  if (!raw || raw.length > 128 || !/^(?:calc\(|max\(|1em$)/i.test(v)) return null;
+  try {
+    const { type, value } = JSON.parse(raw);
+    if (["AT_LEAST", "BETWEEN_LINES"].includes(type) && Number.isInteger(value) && value >= 0 && value <= 409600 && (v !== "1em" || !value)) return { type, value };
+  } catch {}
+  return null;
+}
 const HWP_TABLE_SIDES = ["left", "right", "top", "bottom"];
 const HWP_TABLE_LINE = { solid: "SOLID", dashed: "DASH", dotted: "DOT", double: "DOUBLE_SLIM", groove: "SOLID", ridge: "SOLID", inset: "SOLID", outset: "SOLID" };
 
@@ -784,6 +798,7 @@ function normSettings(v) {
     font: typeof v.font === "string" && v.font.trim() ? v.font : null,
     fontWeight: Number(v.fontWeight) >= 1 && Number(v.fontWeight) <= 1000 ? Number(v.fontWeight) : null,
     hwpDefaultChar: charInfo().read(v.hwpDefaultChar),
+    hwpStyles: Array.isArray(v.hwpStyles) ? v.hwpStyles.slice(0, 256) : [],
     noteFormat: { footnote: normNoteFormat(v.noteFormat?.footnote, true), endnote: normNoteFormat(v.noteFormat?.endnote, false) },
     noteStyles: Object.fromEntries(["footnote", "endnote"].map((kind) => [kind, typeof v.noteStyles?.[kind] === "string" && v.noteStyles[kind].trim() ? v.noteStyles[kind].slice(0, 10000) : DEFAULT_NOTE_STYLE])),
     columns: R(n(v.columns, 1, 1, 8)),
@@ -843,6 +858,32 @@ class Builder {
     this.paraPr({ align: "JUSTIFY", lh: 160, keepWord: false });
     this.noteBase = { size: 9, face: "함초롬바탕", useFontSpace: false };
     this.styles = this.hanStyles();
+    this.restoreStyles();
+  }
+
+  // 빈 문단 하나로 보관한 원래 문단·글자 모양을 본문과 같은 방법으로 변환한다.
+  // 사용자 스타일을 먼저 모두 등록해야 아직 사용하지 않은 다음 스타일도 참조할 수 있다.
+  restoreStyles() {
+    const text = s => typeof s === "string" ? cleanText(s).trim().slice(0, 128) : "";
+    this.s.hwpStyles.forEach((entry, id) => {
+      if (!entry || id === 12 || id > this.styles.length || typeof entry.html !== "string" ||
+          entry.html.length > 8192 || !/^<p(?:\s[^<>]*)?><br\s*\/?><\/p>$/i.test(entry.html)) return;
+      const node = parseHtml(entry.html).kids[0], preset = this.styles[id];
+      if (node?.tag !== "p") return;
+      const name = preset?.name || text(entry.name) || text(entry.engName);
+      if (!name) return;
+      const next = Number.isInteger(entry.next) ? entry.next : id;
+      // 주석 창에서 별도로 바꾼 각주·미주 서식을 우선한다.
+      if (id === 14 || id === 15) { preset.next = next; return; }
+      const chars = this.charFrom(node, this.base, true);
+      const ctx = { bs: { align: "JUSTIFY", lh: 160, keepWord: false }, width: this.colW };
+      const { b, own } = this.blockFrom(node, ctx, chars, preset?.bs);
+      const level = Number(node.attrs["data-toc-outline"]);
+      if (Number.isInteger(level) && level >= 1 && level <= 10) b.listHeading = { type: "OUTLINE", id: 0, level: level - 1 };
+      const bs = { ...b, ...own };
+      this.styles[id] = { name, eng: preset?.eng || text(entry.engName), type: "PARA", next, bs, pp: this.paraPr(bs),
+        chars: id === 0 ? this.base : chars, cs: id === 0 ? 0 : this.charPr(chars) };
+    });
   }
 
   // 한글 기본 문서의 순서로 등록한다. 문서 글꼴은 바탕글 정의와 본문에 남긴다.
@@ -919,7 +960,8 @@ class Builder {
   }
   paraPr(p) {
     const k = {
-      al: p.align || "JUSTIFY", lineType: p.fixedLine > 0 ? "FIXED" : "PERCENT", ls: p.fixedLine > 0 ? clamp(R(p.fixedLine), 1, 409600) : clamp(R(p.lh || 170), 50, 500),
+      al: p.align || "JUSTIFY", lineType: p.relativeLine?.type || (p.fixedLine > 0 ? "FIXED" : "PERCENT"),
+      ls: p.relativeLine?.value ?? (p.fixedLine > 0 ? clamp(R(p.fixedLine), 1, 409600) : clamp(R(p.lh || 170), 1, 1000)),
       l: R(p.left || 0), r: R(p.right || 0), i: R(p.indent || 0), pv: Math.max(0, R(p.prev || 0)), nx: Math.max(0, R(p.next || 0)),
       kn: !!p.keepNext, keepWord: p.keepWord !== false, bf: p.border || 2, bo: p.borderOffset || 0, cn: !!p.connect,
       tab: p.tocDots == null ? p.tab || 0 : p.tocDots ? 3 : 2,
@@ -1031,12 +1073,13 @@ class Builder {
       b.left = ctx.bs.left || 0;
       b.right = ctx.bs.right || 0;
       b.fixedLine = preset.fixedLine;
+      b.relativeLine = preset.relativeLine;
     }
     const own = { prev: preset?.prev || 0, next: preset?.next || 0 };
     const cls = node.attrs.class || "";
     if (HEADING[tag] || tag === "h5" || tag === "h6") {
       const h = HEADING[tag] || [this.s.baseSize, 160, 1, 0.3];
-      b.align = "LEFT"; b.lh = h[1]; b.fixedLine = null; b.keepNext = true;
+      b.align = "LEFT"; b.lh = h[1]; b.fixedLine = null; b.relativeLine = null; b.keepNext = true;
       own.prev = h[2] * em * 100; own.next = h[3] * em * 100;
     }
     if (/\bdoc-title\b/.test(cls)) { b.lh = 120; own.prev = 0; own.next = 0.25 * em * 100; }
@@ -1061,12 +1104,14 @@ class Builder {
     if (st["line-height"]) {
       const v = st["line-height"].trim();
       b.fixedLine = null;
+      b.relativeLine = relativeLine(v, node.attrs["data-hwp-line"]);
       if (/^[\d.]+$/.test(v)) b.lh = parseFloat(v) * 100;
       else if (/%$/.test(v)) b.lh = parseFloat(v);
       else if (v === "normal") b.lh = 160;
       else { const x = cssLen(v, em); if (x > 0) b.fixedLine = x; }
     }
     if (st["word-break"]) b.keepWord = st["word-break"] === "keep-all";
+    if (/^[01]$/.test(node.attrs["data-hwp-keep-next"])) b.keepNext = node.attrs["data-hwp-keep-next"] === "1";
     if (st["--hwp-latin-break"]) b.latinBreak = ({ word: "KEEP_WORD", character: "BREAK_WORD", hyphen: "HYPHENATION" })[st["--hwp-latin-break"]] || b.latinBreak;
     const L = (k) => (st[k] != null ? cssLen(st[k], em, ctx.width) : null);
     const ml = L("margin-left") ?? preset?.left, mr = L("margin-right") ?? preset?.right;
@@ -1373,7 +1418,7 @@ class Builder {
     st.flush();
     const tag = node.tag;
     const cls = (node.attrs.class || "").split(/\s+/);
-    const marker = cls.find(c => /^doc-style-han-(?:[0-9]|1[0-9]|2[01])$/.test(c));
+    const marker = cls.find(c => /^doc-style-han-(?:0|[1-9]\d{0,2})$/.test(c));
     const styleId = marker && Number(marker.slice("doc-style-han-".length));
     const preset = this.styles[styleId]?.type === "PARA" ? this.styles[styleId] : null;
     const cs = this.charFrom(node, preset?.chars || ctx.cs, preset);
@@ -1765,7 +1810,7 @@ class Builder {
         const cs = x.node ? this.charFrom(x.node, ctx.cs) : ctx.cs;
         if (x.node) {
           const { b } = this.blockFrom(x.node, { ...ctx, inCell: true }, cs);
-          const cctx = { cs, bs: { align: b.align, lh: b.lh, fixedLine: b.fixedLine, keepWord: b.keepWord, left: 0, right: 0, indent: 0 }, width: Math.max(600, w - margins[0] - margins[1]), inCell: true, list: null, paraLike: true };
+          const cctx = { cs, bs: { align: b.align, lh: b.lh, fixedLine: b.fixedLine, relativeLine: b.relativeLine, keepWord: b.keepWord, left: 0, right: 0, indent: 0 }, width: Math.max(600, w - margins[0] - margins[1]), inCell: true, list: null, paraLike: true };
           for (const k of x.node.kids) this.walk(k, cctx, sub);
           sub.flush();
         }
@@ -1963,7 +2008,10 @@ class Builder {
       heads.map(([text, format, checkable], i) => paraHead(text, format, i + 1, 1, checkable)).join("") + "</hh:numbering>" + numbered + "</hh:numberings>";
     const bullets = this.listBullets.length ? `<hh:bullets itemCnt="${this.listBullets.length}">` + this.listBullets.map((ch, i) =>
       `<hh:bullet id="${i + 1}" char="${ch}" useImage="0">${paraHead("", "DIGIT", 1, 1)}</hh:bullet>`).join("") + "</hh:bullets>" : "";
-    const styles = this.styles.map(({ type, name, eng, pp, cs }, i) => `<hh:style id="${i}" type="${type}" name="${name}" engName="${eng}" paraPrIDRef="${pp}" charPrIDRef="${cs}" nextStyleIDRef="${type === "CHAR" ? 0 : i}" langID="1042" lockForm="0"/>`).join("");
+    const styles = this.styles.map(({ type, name, eng, pp, cs, next }, i) => {
+      const target = type === "CHAR" ? 0 : this.styles[next]?.type === "PARA" ? next : i;
+      return `<hh:style id="${i}" type="${type}" name="${aesc(name)}" engName="${aesc(eng)}" paraPrIDRef="${pp}" charPrIDRef="${cs}" nextStyleIDRef="${target}" langID="1042" lockForm="0"/>`;
+    }).join("");
     return `${XML_HEAD}<hh:head ${NS} version="1.5" secCnt="1"><hh:beginNum page="1" footnote="1" endnote="1" pic="1" tbl="1" equation="1"/><hh:refList>` +
       `<hh:fontfaces itemCnt="7">${fonts}</hh:fontfaces>` +
       `<hh:borderFills itemCnt="${this.fills.length}">${fills}</hh:borderFills>` +
@@ -2158,6 +2206,17 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
     return data ? ` data-hwp-char="${esc(JSON.stringify(data))}"` : "";
   };
   const doc = ext === "hwp" ? await hangul.parseHwp(bytes, inflate) : await hangul.parseHwpx(bytes, inflate);
+  // 문서 안의 스타일 번호와 편집기 번호를 한 번만 대응시킨다.
+  // 다음 문단이 아직 본문에 없어도 그 스타일과 이어지는 관계를 남긴다.
+  const styleIds = new Map();
+  let customId = 22;
+  for (const key of Object.keys(doc.styles || {})) {
+    const named = doc.styles[key];
+    if (named?.type !== "PARA") continue;
+    const known = paragraphStyleIds.get(named.name) ?? paragraphStyleIds.get(named.engName);
+    if (known !== undefined) styleIds.set(Number(key), known);
+    else if (customId < 256 && (named.name || named.engName)) styleIds.set(Number(key), customId++);
+  }
   const chartWarnings = doc.chartWarnings || new Set();
   const chartsRead = new Set();
   function chartPlaceholder(message) {
@@ -2365,7 +2424,7 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
     return st.join(";");
   }
 
-  async function paraHtml(p, inCell, inNote, cellTextEnd, overflowBlank, inPageArea, toc, linkState = {}) {
+  async function paraHtml(p, inCell, inNote, overflowBlank, inPageArea, toc, linkState = {}) {
     const ps = doc.paraShapes[p.ps] || {};
     const runs = p.csRuns.length ? p.csRuns : [[0, 0]];
     const before = [], after = [];
@@ -2531,34 +2590,36 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
       props.push(`${css}:${value / 100}pt`);
     }
     if (hang && !Number.isFinite(ps.left)) props.push(`margin-left:${hang / 100}pt`);
-    const lineSize = runs.reduce((largest, [, cs]) => Math.max(largest, doc.charShapes[cs]?.size || 0), 0) || bodySize;
-    const finalLine = cellTextEnd ? p.lines.at(-1) : null;
-    const fixedLastLine = finalLine && p.lines.length === 1 && finalLine.h > 0 && finalLine.h <= 10000 && finalLine.sp > 0;
-    if (fixedLastLine) props.push(`line-height:${finalLine.h / 100}pt`);
-    else if (ps.ls?.value > 0) {
-      const { type, value } = ps.ls;
-      if (type === "FIXED") props.push(`line-height:${value / 100}pt`);
-      else if (type === "BETWEEN_LINES") props.push(`line-height:${(lineSize + value) / 100}pt`);
-      else if (type === "AT_LEAST") props.push(`line-height:${Math.max(lineSize, value) / 100}pt`);
-      else props.push(`line-height:${value / 100}`);
-    }
-    // 한글은 줄 간격을 글자 아래에 두지만 CSS는 위아래로 반씩 나눈다. 마지막 줄 아래 간격을 통째로 빼면
-    // 글자가 칸 테두리 위로 내려앉으므로, CSS가 아래에 둔 절반만 뺀다.
-    if (finalLine && !fixedLastLine && finalLine.sp > 0 && finalLine.sp <= 10000) props.push(`margin-bottom:${((ps.next || 0) - finalLine.sp / 2) / 100}pt`);
+    // 표의 마지막 줄도 저장 시점의 줄 배치(lineseg)가 아닌 문단 모양을 편집한다.
+    // 최소·여백만은 글자 크기가 바뀌면 함께 달라지므로 고정 높이로 환산하지 않는다.
+    const attributes = [];
+    // 제목이라도 한글에서 '다음 문단과 함께'를 끈 경우 기본 제목 서식으로 덮지 않는다.
+    if (typeof ps.keepNext === "boolean") attributes.push('data-hwp-keep-next="' + Number(ps.keepNext) + '"');
+    const { type, value } = ps.ls || {};
+    if (["BETWEEN_LINES", "AT_LEAST"].includes(type) && Number.isInteger(value) && value >= 0 && value <= 409600) {
+      const amount = `${value / 100}pt`;
+      props.push(`--hwp-line-pt:${amount}`, type === "AT_LEAST" ? `line-height:max(1em, ${amount})` : `line-height:calc(1em + ${amount})`);
+      attributes.push(`data-hwp-line="${esc(JSON.stringify({ type, value }))}"`);
+    } else if (value > 0) props.push(`line-height:${value / 100}${type === "FIXED" ? "pt" : ""}`);
     const firstShape = doc.charShapes[runs[0][1]];
-    if (firstShape?.size > 0) props.push(`font-size:${firstShape.size / 100}pt`);
-    if (firstShape) props.push(`--hwp-font-space:${firstShape.useFontSpace ? 1 : 0}`, `font-kerning:${firstShape.useKerning ? "normal" : "none"}`);
-    if (firstShape?.color) props.push(`color:${firstShape.color}`);
     const firstText = p.text.slice(runs[0][0], runs[1]?.[0]).find((ch) => typeof ch === "string" && /\S/.test(ch) && ch !== "\u0000");
     const firstFaces = firstShape?.face;
     const strutScript = firstText ? fontScript(firstText) : "h";
     const strutFace = firstFaces && (firstFaces[strutScript] || firstFaces.h || firstFaces.l);
-    const strut = fontFamily(strutFace);
-    if (strut) props.push(`font-family:${strut}`);
     const blankCut = !firstText && firstShape && hwpxFont.cutWeight(strutFace);
-    if (!firstText && firstShape) props.push(`font-weight:${firstShape.bold ? "bold" : blankCut || 400}`);
+    if (p.styleTemplate && firstShape) {
+      props.push(runStyle(firstShape, strutFace, "h"));
+      if (!firstShape.color) props.push("color:#000000");
+      if (!firstShape.underline && !firstShape.strike) props.push("text-decoration:none");
+    } else if (firstShape) {
+      if (firstShape.size > 0) props.push(`font-size:${firstShape.size / 100}pt`);
+      props.push(`--hwp-font-space:${firstShape.useFontSpace ? 1 : 0}`, `font-kerning:${firstShape.useKerning ? "normal" : "none"}`);
+      if (firstShape.color) props.push(`color:${firstShape.color}`);
+      const strut = fontFamily(strutFace);
+      if (strut) props.push(`font-family:${strut}`);
+      if (!firstText) props.push(`font-weight:${firstShape.bold ? "bold" : blankCut || 400}`);
+    }
     const style = props.length ? ` style="${esc(props.join(";"))}"` : "";
-    const attributes = [];
     const charAttr = !inNote && originalChar(firstShape,strutScript);
     if (charAttr) attributes.push(charAttr.trim());
     if (blankCut && !firstShape.bold) attributes.push(`data-font-face="${esc(strutFace)}"`);
@@ -2566,14 +2627,14 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
     const level = value => Number.isInteger(value) && value >= 1 && value <= 10 ? value : null;
     const outline = level(p.editor?.outline) || (ps.heading?.type === "OUTLINE" ? level((ps.heading.level || 0) + 1) : null);
     const named = doc.styles?.[p.style];
-    const hanStyle = named?.type === "PARA" ? paragraphStyleIds.get(named.name) ?? paragraphStyleIds.get(named.engName) : null;
+    const hanStyle = styleIds.get(p.style);
     const namedLevel = /^(?:Heading|제목|개요)\s*([1-9]|10)$/i.exec(named?.name || "") || /^(?:Heading|Outline)\s*([1-9]|10)$/i.exec(named?.engName || "");
     const styleLevel = level(p.editor?.style) || (namedLevel ? Number(namedLevel[1]) : null);
     if (outline) attributes.push(`data-toc-outline="${outline}"`);
     if (styleLevel) attributes.push(`data-toc-style="${styleLevel}"`);
     if (/^bookmark-[\w-]{1,160}$/.test(p.editor?.entry || "")) attributes.push(`data-toc-entry="${esc(p.editor.entry)}"`);
     const classes = [...(overflowBlank ? ["hwp-overflow-blank"] : []), ...String(p.editor?.class || "").split(/\s+/).filter(value => /^(?:doc-style-toc-(?:title|[1-9]|10)|doc-title|doc-subtitle|paper-kicker|paper-deck)$/.test(value))];
-    if ((hanStyle || p.caption && hanStyle === 0) && !inNote && !inPageArea) {
+    if ((hanStyle || (p.caption || p.styleTemplate) && hanStyle === 0) && !inNote && !inPageArea) {
       classes.push("doc-style-han-" + hanStyle);
       if (hanStyle === 21) classes.push("caption");
     }
@@ -2584,6 +2645,7 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
     }
     if (classes.length) attributes.push(`class="${classes.join(" ")}"`);
     const blockAttrs = attributes.length ? " " + attributes.join(" ") : "";
+    if (p.styleTemplate) return `<p${blockAttrs}${style}><br></p>`;
     // 칸이 모두 비어도 표 자체가 내용이다. 아래 캡션이 있는 빈 표도 본문에 남긴다.
     const empty = !html.replace(/<[^>]+>/g, "").replace(/&emsp;/g, "").trim() && !/<(?:img|sup|table|figure)\b/.test(html);
     let block = "";
@@ -2633,7 +2695,7 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
         if (end >= i) { closeList(); out += `<div class="doc-style-toc" data-toc="${esc(JSON.stringify(options))}">`; tocEnd = end; activeToc = options; }
       }
       const para = paras[i];
-      let block = await paraHtml(para, inCell, inNote, !!cell && i === lastSized, i > lastSized, inPageArea, activeToc, linkState);
+      let block = await paraHtml(para, inCell, inNote, i > lastSized, inPageArea, activeToc, linkState);
       const breakTag = /^<hr [^>]+>/.exec(block)?.[0];
       if (breakTag) { closeList(); out += breakTag; block = block.slice(breakTag.length); }
       if (/^<li[ >]/.test(block)) {
@@ -2712,15 +2774,17 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
   const firstPageVisibility = Object.fromEntries(["header", "footer", "number"].map(k => [k, !!(sectionVisibility?.[k] || firstVisibility?.[k])]));
   if (nativeNumber && !pageAreas[nativeNumber.kind]) firstPageVisibility[nativeNumber.kind] = nativeNumber.hideArea;
   const noteFormat = doc.sections.find((section) => section.noteFormat)?.noteFormat;
-  const noteStyles = {};
-  for (const [kind, name] of [["footnote", /^(각주|Footnote(?: Text)?)$/i], ["endnote", /^(미주|Endnote(?: Text)?)$/i]]) {
-    const style = doc.styles?.find((entry) => entry && entry.type === "PARA" && (name.test(entry.name) || name.test(entry.engName)));
-    const shape = style && doc.charShapes[style.cs];
-    if (!style || !shape || !doc.paraShapes[style.ps]) continue;
-    const paragraph = { ps: style.ps, text: [], csRuns: [[0, style.cs]], lines: [], pageBreak: false, colBreak: false };
-    const character = runStyle(shape, shape.face?.h || shape.face?.l, "h") + `;color:${shape.color || "#000000"}` + (!shape.underline && !shape.strike ? ";text-decoration:none" : "");
-    const html = await paraHtml(paragraph, true, true);
-    noteStyles[kind] = html.replace(/<p(?: style="([^"]*)")?>/, (_, css = "") => `<p style="${css}${css ? ";" : ""}${esc(character)}">`);
+  const noteStyles = {}, hwpStyles = [];
+  for (const [source, id] of styleIds) {
+    const style = doc.styles[source];
+    if (hwpStyles[id] || !doc.charShapes[style.cs] || !doc.paraShapes[style.ps]) continue;
+    const paragraph = { styleTemplate: true, style: source, ps: style.ps, text: [], csRuns: [[0, style.cs]], lines: [] };
+    const html = await paraHtml(paragraph, true, false);
+    hwpStyles[id] = { name: style.name, engName: style.engName, next: styleIds.get(style.next) ?? id, html };
+    const names = [style.name, style.engName];
+    const kind = id === 14 || names.some(name => /^Footnote(?: Text)?$/i.test(name)) ? "footnote"
+      : id === 15 || names.some(name => /^Endnote(?: Text)?$/i.test(name)) ? "endnote" : null;
+    if (kind) noteStyles[kind] = await paraHtml(paragraph, true, true);
   }
   const pg = sec0.page || {};
   const orientation = (pg.w || 0) > (pg.h || 1) ? "landscape" : "portrait";
@@ -2730,6 +2794,7 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
   const normalShape = normal && doc.charShapes[normal.cs], normalFace = normalShape?.face?.h || normalShape?.face?.l;
   const baseChar = fromShape(normalShape, "h");
   const settings = {
+    ...(hwpStyles.length ? { hwpStyles } : {}),
     ...(baseChar ? {hwpDefaultChar:baseChar} : {}),
     ...(normalFace ? {font:fontFamily(normalFace,normalShape.bold,true), fontWeight:normalShape.bold ? 700 : hwpxFont.cutWeight(normalFace) || 400} : {}),
     orientation,

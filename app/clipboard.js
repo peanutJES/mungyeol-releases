@@ -102,10 +102,15 @@
     const background = authorBackground(source, boundary);
     if (background) style.backgroundColor = background;
     if (blocks.has(source.tagName)) {
+      if (/^[01]$/.test(source.dataset.hwpKeepNext)) clone.dataset.hwpKeepNext = source.dataset.hwpKeepNext;
       style.textAlign = computed.textAlign;
       for (const property of ["marginLeft", "marginRight", "marginTop", "marginBottom", "textIndent"]) style[property] = point(computed[property]);
       const ratio = parseFloat(computed.lineHeight) / parseFloat(computed.fontSize);
       style.lineHeight = original.lineHeight || (Number.isFinite(ratio) ? String(Math.round(ratio * 10000) / 10000) : "normal");
+      if (source.dataset.hwpLine && window.MGSpacing) {
+        const { mode, value } = window.MGSpacing.read(source);
+        if (mode === "minimum" || mode === "between") window.MGSpacing.apply(clone, mode, value);
+      }
       // Paragraph borders are author data only when they are explicitly set.
       for (const side of ["Top", "Right", "Bottom", "Left"]) if (original[`border${side}Style`] && original[`border${side}Style`] !== "none") style[`border${side}`] = original[`border${side}`];
     }
@@ -214,12 +219,19 @@
     function paragraph(element, state, inCell) {
       const s = element.style;
       let properties = `\\pard${inCell ? "\\intbl" : ""}${({ center: "\\qc", right: "\\qr", justify: "\\qj" })[s.textAlign] || "\\ql"}`;
+      if (element.dataset.hwpKeepNext === "1") properties += "\\keepn";
       properties += `\\li${number(s.marginLeft)}\\ri${number(s.marginRight)}\\fi${number(s.textIndent)}\\sb${number(s.marginTop)}\\sa${number(s.marginBottom)}`;
       properties += `\\cbpat${colorId(s.backgroundColor)}\\shading0`;
       for (const [side, control] of [["Top", "t"], ["Right", "r"], ["Bottom", "b"], ["Left", "l"]]) {
         if (s[`border${side}Style`] && s[`border${side}Style`] !== "none") properties += `\\brdr${control}\\brdrs\\brdrw${number(s[`border${side}Width`])}\\brdrcf${colorId(s[`border${side}Color`])}`;
       }
-      if (s.lineHeight && s.lineHeight !== "normal") properties += /^[\d.]+$/.test(s.lineHeight) ? `\\sl${number(s.lineHeight, 240)}\\slmult1` : `\\sl-${number(s.lineHeight)}\\slmult0`;
+      if (s.lineHeight && s.lineHeight !== "normal" && window.MGSpacing) {
+        const { mode, value } = window.MGSpacing.read(element);
+        // RTF의 양수 sl은 최소값이다. 별도의 '여백만' 속성이 없어 현재 글자 크기를 더한다.
+        const size = parseFloat(s.fontSize) || state.size || 10;
+        if (mode === "percent") properties += `\\sl${number(value / 100, 240)}\\slmult1`;
+        else properties += `\\sl${number(mode === 'fixed' ? -value : mode === 'between' ? value + size : value)}\\slmult0`;
+      }
       const run = characters(element, state);
       return `{${properties}${run.properties} ${children(element, run.state, inCell)}\\par}`;
     }

@@ -878,24 +878,15 @@
   }
   function spellItems(issue) {
     return [
-      { title: `${issue.type === "spelling" ? "맞춤법" : "띄어쓰기"} · ${issue.message}` },
-      { label: issue.replacement, icon: "check", strong: true, run: () => { if (issue.range.toString() === issue.original) { MG.selectRange(issue.range); MG.record(); MG.exec("insertText", issue.replacement); MG.commit(); } }, keep: true },
-      { label: "이 문서에서 무시", icon: "eyeOff", run: () => { MG.ui.ignored = (MG.ui.ignored || new Set()).add(issue.original); CSS.highlights?.get(`proof-${issue.type}`)?.delete(issue.range); MG.refreshProof(); }, keep: true },
+      { title: `${issue.type === "spelling" ? "맞춤법" : issue.type === "style" ? "어색한 표현" : "띄어쓰기"} · ${issue.message}` },
+      { label: issue.replacement, icon: "check", strong: true, run: () => MG.liveProof.apply(issue.target, issue.replacement), keep: true },
+      { label: "이 문서에서 무시", icon: "eyeOff", run: () => MG.liveProof.dismiss(issue), keep: true },
     ];
   }
 
   // 맥 맞춤법 사전이 빨간 밑줄을 그은 낱말: 고칠 말·사전에 추가
   function osSpellItems(spell) {
-    const wordRange = () => {
-      const c = document.caretRangeFromPoint(spell.x, spell.y);
-      if (!c || !editor.contains(c.startContainer) || c.startContainer.nodeType !== 3) return null;
-      const t = c.startContainer.data; let s = c.startOffset, e = s;
-      while (s > 0 && /[\p{L}\p{N}\p{M}]/u.test(t[s - 1])) s--;
-      while (e < t.length && /[\p{L}\p{N}\p{M}]/u.test(t[e])) e++;
-      if (t.slice(s, e) !== spell.word) return null;
-      const r = document.createRange(); r.setStart(c.startContainer, s); r.setEnd(c.startContainer, e); return r;
-    };
-    const fix = (w) => () => { const r = wordRange(); if (!r) { MG.toast("고칠 낱말을 찾지 못했어요.", "warn"); return; } MG.selectRange(r); MG.record(); MG.exec("insertText", w); MG.commit(); };
+    const fix = word => () => MG.liveProof.apply(spell.target, word);
     return [
       { title: `맞춤법(맥 사전) · ‘${spell.word}’` },
       ...(spell.suggestions.length ? spell.suggestions.map((w, i) => ({ label: w, icon: i ? undefined : "check", strong: !i, run: fix(w), keep: true })) : [{ title: "고칠 말 제안이 없어요" }]),
@@ -977,11 +968,11 @@
   }
 
   // ---------------------------------------------------------------- 열기
-  function openAt(x, y, target, keepSelection = false, spell = null) {
+  function openAt(x, y, target, keepSelection = false, spell = null, keyboard = false) {
     MG.refreshProof?.();
     const sel = window.getSelection();
     let r = sel.rangeCount ? sel.getRangeAt(0) : null;
-    const caret = document.caretRangeFromPoint(x, y);
+    const caret = keyboard ? r : document.caretRangeFromPoint(x, y);
     const block = window.MGClipboard.activeCells();
     if (block?.cells.includes(cellAt(target))) keepSelection = true;
     else if (block && !keepSelection && target) window.MGObjects.clearCells();
@@ -996,7 +987,7 @@
     MG.rememberRange();
     r = MG.activeRange() || r;
     const hasSel = !!window.MGClipboard.activeCells() || !!(r && !r.collapsed && r.toString().trim());
-    const issue = caret && (MG.proofIssues?.() || []).find(({ range }) => { try { return range.isPointInRange(caret.startContainer, caret.startOffset); } catch { return false; } });
+    const issue = !block && MG.liveProof.at(caret, keyboard ? null : x, keyboard ? null : y);
     const link = target?.closest?.("a[href]");
     const table = (r && (r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement)?.closest?.("td,th")) || target?.closest?.("td,th");
     open(build({ issue, spell, link: link && editor.contains(link) ? link : null, table: table && editor.contains(table) ? table : null, obj: obj && editor.contains(obj) ? obj : null, hasSel }), x, y);
@@ -1022,26 +1013,45 @@
     if (!e.clientX && !e.clientY) {
       const rr = MG.activeRange();
       const rect = rr && (rr.getClientRects()[0] || rr.getBoundingClientRect());
-      openAt(rect ? rect.left : 200, rect ? rect.bottom + 4 : 200, rr?.startContainer?.parentElement);
+      openAt(rect ? rect.left : 200, rect ? rect.bottom + 4 : 200, rr?.startContainer?.parentElement, true, null, true);
       if (panels[0]) focusFirst(panels[0]);
       return;
     }
     // 맥 맞춤법 사전을 쓸 때는 기본 동작을 막지 않고, 메인이 알려 주는 틀린 낱말을 받아 메뉴를 연다
     if (osSpell) {
-      const wait = { x: e.clientX, y: e.clientY, target: e.target };
+      const x = e.clientX, y = e.clientY;
+      const word = MG.liveProof.nativeAt(document.caretRangeFromPoint(x, y), x, y);
+      const wait = { x, y, target:e.target, word, turn:MG.doc.turn };
       pendingSpell = wait;
-      setTimeout(() => { if (pendingSpell === wait) { pendingSpell = null; openAt(wait.x, wait.y, wait.target); } }, 250);
+      setTimeout(() => { if (pendingSpell === wait) finishSpell(); }, 250);
       return;
     }
     openAt(e.clientX, e.clientY, e.target);
   }, true);
   let pendingSpell = null;
-  MG.host.spell?.onContext((p) => {
+  async function finishSpell(p) {
     const wait = pendingSpell;
-    if (!wait) return;
+    if (!wait || wait.busy) return;
+    wait.busy = true;
+    const target = wait.word;
+    let spell = null;
+    if (target && MG.liveProof.valid(target) && MG.liveProof.hit(target.range, wait.x, wait.y)) {
+      const word = target.original;
+      const native = p?.word === word;
+      const picks = native && p.suggestions?.length ? p.suggestions.map(String) : MG.liveProof.nativePicks(word);
+      const suggestions = Array.isArray(picks) ? picks : await Promise.race([picks,new Promise(resolve => setTimeout(() => resolve([]), 180))]);
+      if ((native || suggestions.length) && MG.liveProof.valid(target) && MG.liveProof.hit(target.range, wait.x, wait.y)) spell = { target, word, suggestions };
+    }
+    if (pendingSpell !== wait) return;
     pendingSpell = null;
-    openAt(wait.x, wait.y, wait.target, false, p?.word ? { x: wait.x, y: wait.y, word: String(p.word), suggestions: (p.suggestions || []).map(String) } : null);
-  });
+    if (wait.turn !== MG.doc.turn || !editor.contains(wait.target)) return;
+    openAt(wait.x, wait.y, wait.target, false, spell);
+  }
+  document.addEventListener("pointerdown", () => { pendingSpell = null; }, true);
+  document.addEventListener("keydown", () => { pendingSpell = null; }, true);
+  window.addEventListener("blur", () => { pendingSpell = null; });
+  editor.addEventListener("input", () => { pendingSpell = null; });
+  MG.host.spell?.onContext?.(finishSpell);
 
   // ---------------------------------------------------------------- 단축키(한글과 같게)
   document.addEventListener("keydown", (e) => {

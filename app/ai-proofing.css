@@ -41,6 +41,7 @@
 .aip-apply { justify-self: end; }
 .aip-item[data-state="applied"], .aip-item[data-state="stale"] { opacity: .74; }
 ::highlight(ai-proof-focus) { background-color: color-mix(in srgb, var(--accent) 27%, transparent); }
+::highlight(ai-proof-suggestions) { text-decoration: underline wavy #8655d8; text-decoration-thickness: 1.3px; text-underline-offset: 3px; }
 
 @media (max-width: 900px) and (min-height: 521px), (max-width: 619px) {
   .workspace.with-ai-proof, .workspace.with-sidebar.with-ai-proof {
@@ -64,4 +65,5 @@
   #ai-proof-panel { display: none !important; }
   .workspace.with-ai-proof, .workspace.with-sidebar.with-ai-proof { grid-template-columns: 0 minmax(0, 1fr) 0; grid-template-rows: minmax(0, 1fr); }
   ::highlight(ai-proof-focus) { background-color: transparent; }
+  ::highlight(ai-proof-suggestions) { text-decoration: none; }
 }

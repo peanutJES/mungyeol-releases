@@ -403,6 +403,13 @@ body:not(.v-edges) .area-mark { display: none; }
 .editor .hwp-word, .editor .hwp-cond, .fn-text .hwp-word, .fn-text .hwp-cond { text-decoration-line: var(--hwp-decoration, none); text-decoration-color: var(--hwp-decoration-color, currentcolor); }
 .editor, .editor *, .fn-text, .fn-text * { text-decoration-skip-ink: none; text-underline-offset: .12em; text-decoration-thickness: .06em; }
 .editor [style*="--hwp-font-space"], .fn-text [style*="--hwp-font-space"] { word-spacing: var(--hwp-space, normal); }
+/* 이웃 문단의 위·아래 여백을 한글처럼 더한다. 원본 pt 값은 그대로 두고 겹치는 쪽만 안 여백으로 배치한다. */
+.editor [style*="--hwp-space-after"]:has(+ :is(p,h1,h2,h3,h4,h5,h6,li,blockquote)) {
+  margin-bottom: 0 !important;
+  padding-bottom: var(--hwp-space-after);
+}
+.editor [data-hwp-line*="AT_LEAST"] :is(span,b,strong,i,em,u,s,a,font):not(.inline-note) { line-height: max(1em, var(--hwp-line-pt)); }
+.editor [data-hwp-line*="BETWEEN_LINES"] :is(span,b,strong,i,em,u,s,a,font):not(.inline-note) { line-height: calc(1em + var(--hwp-line-pt)); }
 .editor img { max-width: 100%; height: auto; border-radius: 4px; }
 .editor img.selected-img { outline: 2px solid var(--accent); outline-offset: 2px; }
 .editor img[data-as-char="1"], .editor figure.mg-chart[data-as-char="1"] { display: inline-block !important; vertical-align: baseline; float: none !important; margin: 0 !important; }
@@ -1667,3 +1674,29 @@ body.overtype .editor { caret-color: #ff9500; }
   .model-guide .guide-entry { display:block; }
   .model-guide .guide-sources .link-button { min-height:30px; }
 }
+
+/* 밑줄에서 바로 고치는 추천어 창 */
+#live-proof {
+  position: fixed; z-index: 96; box-sizing: border-box; width: 268px; overflow: auto;
+  padding: 12px; border: 1px solid var(--line-strong); border-radius: 14px;
+  background: var(--surface); color: var(--text); box-shadow: var(--glass-shadow);
+  font: 13px/1.45 var(--ui); overflow-wrap: anywhere; overscroll-behavior: contain;
+}
+#live-proof[hidden], #live-proof [hidden] { display: none; }
+#live-proof .lp-head { display: flex; gap: 8px; justify-content: space-between; align-items: center; }
+#live-proof-title { font-weight: 650; font-size: 14px; }
+#live-proof-message { color: var(--text-2); margin: 3px 0 9px; }
+#live-proof button { font: inherit; color: inherit; border-radius: 8px; border: 0; background: transparent; cursor: pointer; }
+#live-proof button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#live-proof .lp-close { margin: -6px -5px -4px 0; flex: 0 0 32px; height: 32px; font-size: 20px; color: var(--text-2); }
+#live-proof .lp-options { display: flex; gap: 6px; flex-wrap: wrap; }
+#live-proof .lp-pick { background: var(--accent-soft); color: var(--accent-text); padding: 7px 11px; min-height: 36px; font-size: 15px; font-weight: 600; white-space: pre-wrap; text-align: left; }
+#live-proof .lp-pick:only-child { width: 100%; }
+#live-proof .lp-ignore { padding: 6px 9px; margin: 6px 0 -5px -8px; color: var(--text-2); }
+#live-proof .lp-close:hover, #live-proof .lp-ignore:hover { background: var(--hover); color: var(--text); }
+#live-proof .lp-pick:hover, #live-proof .lp-pick:active { background: var(--accent); color: white; }
+.lp-status { position: fixed; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+@media (pointer:coarse) {
+  #live-proof .lp-pick, #live-proof .lp-ignore, #live-proof .lp-close { min-height: 44px; min-width: 44px; }
+}
+@media print { #live-proof, .lp-status { display: none !important; } }
