@@ -209,6 +209,22 @@
   const aliasOf = new Map();
   const canLoad = (src) => new FontFace("mg-probe-" + Math.random().toString(36).slice(2), src).load().then(() => true, () => false);
   async function macAliases() {
+    // Mac 한글의 앱 전용 서체는 OS 글꼴 목록에 나타나지 않는다. 사용할 때만 읽는다.
+    let hancom;
+    try { hancom = await bridge?.hancom?.(); } catch {}
+    for (const [family, ko] of [["Batang", "함초롬바탕"], ["Dotum", "함초롬돋움"]]) {
+      const files = hancom?.[family];
+      if (!files) continue;
+      for (const name of [ko, "HCR " + family]) {
+        for (const [i, weight] of ["100 549", "550 1000"].entries()) {
+          const ps = "HCR" + family + (i ? "-Bold" : "");
+          const source = 'local("' + ps + '"), url("' + files[i] + '") format("truetype")';
+          document.fonts.add(new FontFace(name, source, {weight, display:"swap"}));
+          registerWeight(name, i ? 700 : 400);
+        }
+        loaded.add(key(name));
+      }
+    }
     // 바탕 계열은 KoPubWorld 바탕체 → 나눔명조 → 애플명조 순으로 이 맥에 있는 것을 쓴다(애플명조는 굵기가 하나라 굵게는 브라우저가 만든다)
     const serifSets = [
       ["KoPubWorld 바탕체", [["100 349", "KoPubWorldBatangLight"], ["350 549", "KoPubWorldBatangMedium"], ["550 1000", "KoPubWorldBatangBold"]]],
@@ -314,9 +330,21 @@
   }
   function replaceMissing(missing, replacement) {
     const absent = new Set(missing.map(key));
+    const replacedChar = raw => {
+      const data = window.MGHwpChar.read(raw);
+      if (data) data.f = data.f.map(n => absent.has(key(n)) ? replacement : n);
+      return data;
+    };
     const replace = value => [...new Set(families(value).map(name => absent.has(key(name)) ? replacement : name))].map(name => generic.has(key(name)) ? name : cssName(name)).join(", ");
     const update = root => {
-      for (const element of root.querySelectorAll("[style]")) if (families(element.style.fontFamily).some(name => absent.has(key(name)))) element.style.fontFamily = replace(element.style.fontFamily);
+      for (const element of root.querySelectorAll("[style],[data-hwp-char]")) {
+        if (families(element.style.fontFamily).some(name => absent.has(key(name)))) element.style.fontFamily = replace(element.style.fontFamily);
+        if (absent.has(key(element.dataset.fontFace))) delete element.dataset.fontFace;
+        if (element.dataset.hwpChar) {
+          const data = replacedChar(element.dataset.hwpChar);
+          if (data) element.dataset.hwpChar = JSON.stringify(data);
+        }
+      }
       for (const marker of root.querySelectorAll("[data-note-html]")) marker.setAttribute("data-note-html", updateHTML(marker.getAttribute("data-note-html")));
     };
     const updateHTML = html => {
@@ -326,6 +354,7 @@
     };
     MG.record();
     update(MG.editor);
+    if (MG.doc.settings.hwpDefaultChar) MG.doc.settings.hwpDefaultChar = replacedChar(MG.doc.settings.hwpDefaultChar);
     if (families(MG.doc.settings.font).some(name => absent.has(key(name)))) MG.doc.settings.font = replace(MG.doc.settings.font);
     settingsHTML(MG.doc.settings, updateHTML);
     MG.renderPage();
@@ -390,11 +419,8 @@
     // 2.6.31: 보통 굵기(400)는 Light로 본다(문결 기본 글꼴은 KoPub 바탕 Light). Medium은 500처럼 굵기를 따로 준 글자만
     const cut = weight < 450 ? "Light" : weight < 550 ? "Medium" : "Bold";
     let edition = hit[1] ? "KoPubWorld" : "KoPub";
-    // 문결이 쓰던 'KoPub 바탕'·'KoPub 돋움'은 두 판을 다 가리키던 이름이라 이 기기에 깔린 판을 고른다
-    if (/^KoPub (바탕|돋움)$/.test(String(name).trim())) {
-      const has = (ed) => koPubCuts.some(n => n.startsWith(ed + script));
-      edition = has("KoPubWorld") || !has("KoPub") ? "KoPubWorld" : "KoPub";
-    }
+    // 옛 문결의 묶음 이름은 기기를 옮겨도 같은 판으로 푼다. 없는 판은 CSS에서만 대체한다.
+    if (/^KoPub (바탕|돋움)$/.test(String(name).trim())) edition = "KoPubWorld";
     return `${edition}${script} ${cut}`;
   }
   const numericWeight = (value) => /^\d+$/.test(String(value || "").trim()) ? Number(value) : value === "bold" ? 700 : value === "normal" ? 400 : null;
@@ -404,7 +430,10 @@
     let n = 0;
     const live = root.isConnected;
     const quote = (f) => generic.has(key(f)) ? f : cssName(f);
+    // 부모의 글꼴을 바꾸기 전에 그 글꼴을 물려받은 자식의 굵기를 먼저 읽는다.
+    const edits = [];
     for (const el of root.querySelectorAll("[style]")) {
+      if (el.dataset.hwpChar) continue;
       const list = families(el.style.fontFamily);
       const own = numericWeight(el.style.fontWeight);
       let first = list[0];
@@ -414,8 +443,13 @@
         first = families(getComputedStyle(el).fontFamily)[0];
         if (!GROUPED_KOPUB.test(first || "")) continue;
       } else if (!GROUPED_KOPUB.test(first)) continue;
-      const name = koPubCutFamily(first, own ?? baseWeight ?? 400);
+      // <b> 또는 bold는 별도 진하게 속성이다. 옛 문결에서 숫자로 지정한 굵기만 판을 정한다.
+      const cut = el.style.fontWeight === "bold" ? null : own;
+      const name = koPubCutFamily(first, cut ?? baseWeight ?? 400);
       if (!name) continue;
+      edits.push({el, name, list, own:cut});
+    }
+    for (const {el, name, list, own} of edits) {
       el.style.fontFamily = [name, ...list.slice(1)].map(quote).join(", ");
       // 굵기 값이 굵기별 글꼴을 고른 것이라, 한글로 저장할 때 '진하게'를 덧붙이지 않게 그 글꼴 이름을 적어 둔다
       if (own != null) el.dataset.fontFace = name; else if (el.dataset.fontFace) delete el.dataset.fontFace;
@@ -437,6 +471,7 @@
     const has = (name) => koPubCuts.includes(name) || available(name);
     let n = 0;
     for (const el of root.querySelectorAll("[style]")) {
+      if (el.dataset.hwpChar) continue;
       const list = families(el.style.fontFamily);
       const first = list[0];
       if (!first) continue;
@@ -461,22 +496,24 @@
   }
   async function documentLoaded() {
     const turn = MG.doc.turn;
-    await Promise.all([catalog(), macReady, koPubReady]);
-    if (turn === MG.doc.turn && MG.doc.settings?.newDocFont && !available(koPubCutFamily(families(MG.doc.settings.font)[0], 400) || families(MG.doc.settings.font)[0] || "")) {
-      // 새 문서 기본(KoPub 바탕)이 없는 기기: 윈도우 바탕 → 맥 명조 → 기본 명조 순으로 있는 것을 쓴다
-      const pick = ["Batang", "바탕", "AppleMyungjo", "Noto Serif KR", "NanumMyeongjo"].find(name => available(name));
-      MG.doc.settings.font = pick ? cssName(pick) : "serif";
-      MG.renderPage();
-    }
-    if (turn === MG.doc.turn) try {
+    // 첫 실행 취소 기록을 남기기 전에 옛 문서의 묶음 이름을 동기적으로 정리한다.
+    try {
       // 본문 글자를 먼저 나눈다(문서 기본 글꼴이 아직 묶음 이름일 때 물려받은 굵기를 읽어야 한다)
       const baseWeight = numericWeight(MG.doc.settings.fontWeight);
       const split = splitKoPub(MG.editor, baseWeight);
       const first = families(MG.doc.settings.font)[0];
-      const name = first && koPubCutFamily(first, baseWeight ?? 400);
+      const name = first && !MG.doc.settings.hwpDefaultChar && koPubCutFamily(first, baseWeight ?? 400);
       if (name) MG.doc.settings.font = cssName(name);
       if (name || split) { MG.renderPage(); window.MGHwpFit?.fit(); }
     } catch {}
+    const initialFont = MG.doc.settings?.font;
+    await Promise.all([catalog(), macReady, koPubReady]);
+    if (turn === MG.doc.turn && MG.doc.settings?.newDocFont && initialFont === MG.doc.settings.font && !available(koPubCutFamily(families(initialFont)[0], 400) || families(initialFont)[0] || "")) {
+      // 새 문서 기본(KoPub 바탕)이 없는 기기: 윈도우 바탕 → 맥 명조 → 기본 명조 순으로 있는 것을 쓴다
+      const pick = ["Batang", "바탕", "함초롬바탕", "AppleMyungjo", "Noto Serif KR", "NanumMyeongjo"].find(name => !aliasOf.has(key(name)) && available(name));
+      MG.doc.settings.font = pick ? cssName(pick) : "serif";
+      MG.renderPage();
+    }
     if (turn === MG.doc.turn) noteAliases(turn);
     promptMissing(turn);
     // 2.6.31: 커서가 아직 문서에 없으면 글꼴 칸에 문서 기본 글꼴(굵기별 이름)을 보인다(열 때 잡아 둔 묶음 이름이나 목록 첫 글꼴이 남아 있었다)

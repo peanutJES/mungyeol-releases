@@ -766,7 +766,12 @@
       MG.toast("편집할 칸 안에 커서를 두세요.", "warn"); return;
     }
     if (!rows.length && op !== "tableDel") return;
-    const newCell = (tag = "td") => { const x = document.createElement(tag); x.innerHTML = "<br>"; return x; };
+    const newCell = (source, tag = "td") => {
+      const x = document.createElement(tag);
+      if (source) window.MGTableKeys.inheritFont(source, x);
+      x.innerHTML = "<br>";
+      return x;
+    };
     // 세로로 합쳐진 칸은 현재 줄의 DOM에 없으므로, 원래 이 줄에서 시작하는 첫 오른쪽 칸을 찾는다.
     const rightOf = (row, col) => [...row.cells].find(c => positions.get(c)?.c >= col) || null;
     let addedRow;
@@ -787,7 +792,7 @@
           continue;
         }
         if (p && above.rowSpan !== p.rs) above.rowSpan = p.rs;
-        const x = newCell();
+        const x = newCell(op === "rowAbove" ? grid[at]?.[c] : above);
         if (c === pos.c) focus = x;
         row.append(x);
       }
@@ -803,7 +808,8 @@
           if (p.r === r) left.colSpan = p.cs + 1;
           continue;
         }
-        const x = newCell(grid[r][pos.c]?.tagName);
+        const source = grid[r][op === "colLeft" ? at : at - 1];
+        const x = newCell(source, source?.tagName);
         row.insertBefore(x, rightOf(row, at));
         flash(x);
       }
@@ -862,8 +868,17 @@
       const hasFormula = parts.some(c => c.dataset.formula);
       if (hasFormula) window.MGFormula.recalcAll();
       const contents = document.createDocumentFragment();
-      for (const c of parts) {
+      const base = getComputedStyle(keep);
+      // 칸을 옮기기 전에 맨 왼쪽 위 칸과 다른 글꼴·굵기·크기를 읽어 둔다.
+      const formats = parts.map(c => {
+        const style = getComputedStyle(c);
+        return ["font-family", "font-weight", "font-size", "font-style"]
+          .filter(p => style.getPropertyValue(p) !== base.getPropertyValue(p))
+          .map(p => [p, c.style.getPropertyValue(p) || style.getPropertyValue(p)]);
+      });
+      for (const [i, c] of parts.entries()) {
         if (contents.hasChildNodes()) contents.append(document.createElement("br"));
+        window.MGTableKeys.carryTextStyle(c, formats[i]);
         while (c.firstChild) contents.append(c.firstChild);
       }
       for (const c of ordered) if (c !== keep) c.remove();
@@ -882,7 +897,7 @@
       const { cs, rs } = pos;
       if (cs === 1 && rs === 1) {
         editColumns(table, pos.c, op);
-        const x = newCell(cell.tagName); cell.after(x);
+        const x = newCell(cell, cell.tagName); cell.after(x);
         for (const ref of new Set(grid.map(row => row[pos.c]))) {
           if (ref && ref !== cell) ref.colSpan++;
         }
@@ -892,7 +907,7 @@
         cell.colSpan = 1; cell.rowSpan = 1;
         for (let i = 0; i < rs; i++) {
           const row = rows[pos.r + i], before = rightOf(row, pos.c + cs);
-          for (let j = i === 0 ? 1 : 0; j < cs; j++) row.insertBefore(newCell(cell.tagName), before);
+          for (let j = i === 0 ? 1 : 0; j < cs; j++) row.insertBefore(newCell(cell, cell.tagName), before);
         }
         flash(cell);
       }
@@ -1709,12 +1724,12 @@
       if (st && document.activeElement?.id !== "fb-style") $("fb-style").value = st.id;
       if (el && editor.contains(el)) {
         const cs = getComputedStyle(el);
-        if (document.activeElement?.id !== "fb-size") $("fb-size").value = Math.round(parseFloat(cs.fontSize) * 0.75 * 2) / 2;
+        if (document.activeElement?.id !== "fb-size") $("fb-size").value = MG.pendingFont(r)?.size ?? Math.round(parseFloat(cs.fontSize) * 0.75 * 2) / 2;
         if (document.activeElement?.id !== "fb-font") $("fb-font").value = $("font-family").value;
         const bcs = block ? getComputedStyle(block) : null;
         if (bcs && document.activeElement?.id !== "fb-lh") { const v = bcs.lineHeight === "normal" ? 120 : Math.round(parseFloat(bcs.lineHeight) / parseFloat(bcs.fontSize) * 10) * 10; const sel = $("fb-lh"); if (![...sel.options].some((o) => Number(o.value) === v)) sel.insertAdjacentHTML("beforeend", `<option value="${v}">${v}</option>`); sel.value = String(v); }
       }
-      for (const [cmd, k] of [["bold", "bold"], ["italic", "italic"], ["underline", "underline"], ["strikeThrough", "strike"]]) fmt.querySelector(`[data-fb="${k}"]`)?.setAttribute("aria-pressed", document.queryCommandState(cmd));
+      for (const [cmd, k] of [["bold", "bold"], ["italic", "italic"], ["underline", "underline"], ["strikeThrough", "strike"]]) fmt.querySelector(`[data-fb="${k}"]`)?.setAttribute("aria-pressed", cmd === "bold" ? MG.boldState(r) : document.queryCommandState(cmd));
       const a = alignOf(block);
       for (const [k] of ALIGNS) fmt.querySelector(`[data-fb="align-${k}"]`)?.setAttribute("aria-pressed", k === a);
       fmt.querySelector('[data-fb="bullets"]')?.setAttribute("aria-pressed", document.queryCommandState("insertUnorderedList"));

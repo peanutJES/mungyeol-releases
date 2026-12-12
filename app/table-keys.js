@@ -114,10 +114,64 @@
 
   // ---------------------------------------------------------------- 셀 블록 명령
   const OBJECTS = 'img, table, .mg-chart, .mg-shape, .mg-eq, sup.inline-note[data-note-kind="footnote"], sup.inline-note[data-note-kind="endnote"]';
-  function emptyCell(cell) {
+  // 한글에서 가져온 칸은 글꼴이 td 대신 안쪽의 문단·글자에 붙어 있는 경우가 많다.
+  function textElement(cell) {
+    const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (/\S/.test(n.data) && n.parentElement.closest("td,th") === cell &&
+          !n.parentElement.closest(".inline-note,.mg-temp,.mg-shape,[contenteditable=false]")) return n.parentElement;
+    }
+    const br = cell.querySelector("br");
+    return br && br.closest("td,th") === cell && !br.closest("[contenteditable=false]") ? br.parentElement : cell;
+  }
+  function inheritFont(cell, target, until = null) {
+    // 직접 지정한 글자 모양만 잇는다. 글꼴을 따로 정하지 않은 칸은 문서 기본 글꼴을 계속 따른다.
+    const chain = [];
+    const first = textElement(cell);
+    if (until && !until.contains(first)) return;
+    for (let el = first; el && el !== until; el = el.parentElement) {
+      chain.push(el);
+      if (el === cell) break;
+    }
+    for (const el of chain.reverse()) {
+      for (const prop of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch", "letterSpacing", "wordSpacing"]) {
+        if (el.style[prop]) target.style[prop] = el.style[prop];
+      }
+      if (el.matches("b,strong") && !el.style.fontWeight) target.style.fontWeight = "700";
+      if (el.matches("i,em") && !el.style.fontStyle) target.style.fontStyle = "italic";
+      if (el.style.fontFamily) delete target.dataset.fontFace;
+      if (el.dataset.fontFace) target.dataset.fontFace = el.dataset.fontFace;
+      if (until && el.dataset.hwpChar && target.matches("p,div,h1,h2,h3,h4,h5,h6")) target.dataset.hwpChar = el.dataset.hwpChar;
+    }
+  }
+  // 병합하거나 칸 안 글만 꺼내 붙일 때 td에서 물려받던 글꼴이 사라지지 않도록 한다.
+  // 문단은 원래 모양을 우선하고, 문단 밖의 글자는 같은 줄 안에서만 묶는다.
+  function carryTextStyle(cell, props) {
+    if (!props.length) return;
+    const copy = el => {
+      for (const [prop, value] of props) if (!el.style.getPropertyValue(prop)) el.style.setProperty(prop, value);
+      if (cell.dataset.fontFace && !el.dataset.fontFace && el.style.fontFamily === cell.style.fontFamily) el.dataset.fontFace = cell.dataset.fontFace;
+    };
+    let span;
+    for (const child of [...cell.childNodes]) {
+      if (child.nodeType === 1 && child.matches("p,div,h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,table,figure,hr")) {
+        span = null;
+        if (!child.matches("figure,hr,[contenteditable=false]")) copy(child);
+      } else {
+        if (!span) {
+          span = document.createElement("span");
+          copy(span);
+          child.before(span);
+        }
+        span.append(child);
+      }
+    }
+  }
+  function emptyCell(cell, keepFont = true) {
     // 칸의 첫 문단 모양(글자 크기·줄 간격 같은 한글 문단 속성)은 남기고 글만 비운다
     const first = cell.firstElementChild;
-    const shell = first && /^(P|DIV|H[1-6])$/.test(first.tagName) ? first.cloneNode(false) : null;
+    const shell = first && /^(P|DIV|H[1-6])$/.test(first.tagName) && !first.matches("[contenteditable=false],.mg-shape,.mg-chart") ? first.cloneNode(false) : null;
+    if (keepFont) inheritFont(cell, shell || cell, shell ? first : cell);
     if (shell) { shell.innerHTML = "<br>"; cell.replaceChildren(shell); } else cell.innerHTML = "<br>";
     if (cell.dataset.formula) {
       delete cell.dataset.formula; delete cell.dataset.fmt;
@@ -359,5 +413,5 @@
   }, true);
   // 셀 블록이 마우스·명령으로 바뀌거나 풀리면 단계를 맞춘다
   document.addEventListener("mg:object-font-selection", () => block());
-  window.MGTableKeys = { get level() { return st.level; }, pressF5, block, clearBlock, emptyCell };
+  window.MGTableKeys = { get level() { return st.level; }, pressF5, block, clearBlock, emptyCell, textElement, inheritFont, carryTextStyle };
 })();

@@ -47,6 +47,19 @@
   // - 문단 하나를 글이 있는 문단 가운데에 붙이면 문단이 둘로 갈렸다 → 글자 모양만 지닌 채 그 자리에 넣는다
   const BLOCK = /^(P|DIV|H[1-6]|BLOCKQUOTE|LI|UL|OL|TABLE|THEAD|TBODY|TR|TD|TH|PRE|HR|FIGURE)$/;
   const CHAR_PROPS = ["font-family", "font-size", "font-style", "font-weight", "font-stretch", "font-kerning", "color", "letter-spacing", "word-spacing", "text-decoration", "text-decoration-line", "text-decoration-color", "text-emphasis-style", "text-emphasis-position", "--hwp-font-space"];
+  function characterSpan(chain) {
+    const span = document.createElement("span");
+    for (const el of chain) {
+      for (const prop of CHAR_PROPS) {
+        const value = el.style.getPropertyValue(prop);
+        if (value) span.style.setProperty(prop, value);
+      }
+      if (el.style.fontFamily) { delete span.dataset.fontFace; delete span.dataset.hwpChar; }
+      if (el.dataset.fontFace) span.dataset.fontFace = el.dataset.fontFace;
+      if (el.dataset.hwpChar) span.dataset.hwpChar = el.dataset.hwpChar;
+    }
+    return span;
+  }
   const blank = (n) => n.nodeType === 3 && !/\S/.test(n.data);
   const contentful = (el) => /\S/.test(el.textContent) || !!el.querySelector?.("img,table,figure,hr,.mg-eq,.inline-shape,.inline-chart");
   function keepsSpaces(node, root) {
@@ -127,17 +140,24 @@
         only = inner.length === 1 && /^(P|DIV|H[1-6])$/.test(blocks[0].tagName) ? blocks[0] : null;
       }
       if (only) {
-        const span = document.createElement("span");
-        for (const el of chain) for (const prop of CHAR_PROPS) { const v = el.style.getPropertyValue(prop); if (v) span.style.setProperty(prop, v); }
+        const span = characterSpan(chain);
         span.append(...only.childNodes);
         while (span.lastChild && (blank(span.lastChild) || span.lastChild.nodeName === "BR")) span.lastChild.remove();
-        root.replaceChildren(...(span.getAttribute("style") ? [span] : span.childNodes));
+        root.replaceChildren(...(span.hasAttributes() ? [span] : span.childNodes));
       }
       // 문단 맨 앞 빈칸 상자는 문단 가운데에서는 보통 빈칸으로
       for (const box of [...root.querySelectorAll("span.hwp-word")]) if (/^pre/.test(box.style.whiteSpace) && !/\S/.test(box.textContent)) box.replaceWith(box.textContent);
     }
     // KoPub은 붙일 자리 글꼴의 판(KoPubWorld·KoPub)과 굵기별 이름에 맞춘다(같은 글씨인데 굵기가 달라 보였다)
     window.MGFonts?.matchKoPub?.(root, destFamily);
+    // Chromium은 insertHTML의 첫 조각이 span이면 바깥 글자 모양을 벗긴다.
+    // 한 겹 더 감싸 복사한 글꼴과 굵기, 한글 글자 모양을 함께 남긴다.
+    if (dest && root.firstChild?.matches?.("span") && root.firstChild.hasAttributes()) {
+      const first = root.firstChild;
+      const wrapper = document.createElement("span");
+      first.replaceWith(wrapper);
+      wrapper.append(first);
+    }
     // 2.6.34: 문단째 들어가는 글에서 글꼴이 없는 문단은 붙일 자리의 글자 모양으로(편집기 기본 글꼴 → 저장하면 맑은 고딕으로 들어갔다).
     // 문단 가운데에 여러 문단을 붙여도 문단째 들어가므로 똑같이 맞춘다
     return dest && MG.adoptStyle ? MG.adoptStyle(tpl.innerHTML, dest) : tpl.innerHTML;
@@ -231,6 +251,11 @@
   function setPlainCell(cell, value) {
     cell.innerHTML = esc(value).replace(/\n/g, "<br>") || "<br>";
   }
+  function wrapCellText(content) {
+    if (!content.matches("td,th") || !content.textContent) return;
+    const props = CHAR_PROPS.map(prop => [prop, content.style.getPropertyValue(prop)]).filter(([, value]) => value);
+    window.MGTableKeys.carryTextStyle(content, props);
+  }
   // 붙이는 표는 먼저 전부 대조한다. 중간에 표 끝이나 다른 모양의 병합 칸을 만나도 일부만 바꾸지 않는다.
   function pasteCells(clip, mode) {
     const range = MG.activeRange() || MG.ui.lastRange;
@@ -260,6 +285,8 @@
         for (const row of source.rows) for (const cell of row.cells) {
           setPlainCell(cell, window.MGClipboard.toPlainText(cell));
           cell.removeAttribute("style");
+          delete cell.dataset.fontFace;
+          delete cell.dataset.hwpChar;
         }
       }
     } else if (text.includes("\t") || (block?.cells.length > 1 && text.includes("\n") && !rich)) {
@@ -278,6 +305,7 @@
       if (source.rows.length !== 1 || source.rows[0].cells.length !== 1) return warn("글자만 선택했어요. 여러 칸을 붙이려면 셀 블록을 고르거나 커서를 한 칸에 놓아 주세요.");
       const from = source.rows[0].cells[0];
       if (!contentful(from)) return warn("선택한 글자에 붙일 내용이 없어요.");
+      if (rich) wrapCellText(from);
       clip.html = rich ? from.innerHTML : "";
       clip.safe = null;
       clip.text = window.MGClipboard.toPlainText(from);
@@ -327,20 +355,13 @@
     const apply = () => {
       if (!cells.every(c => editor.contains(c)) || protectedCells()) return;
       for (const [cell, from] of writes) {
-        window.MGTableKeys.emptyCell(cell);
+        window.MGTableKeys.emptyCell(cell, !rich || (!from.style.fontFamily && !from.querySelector('[style*="font-family"]')));
         if (!from.textContent && !from.querySelector("img,table,figure,hr,.mg-eq,br")) continue;
         // 칸의 너비·테두리·배경, 맞춰 붙일 때 첫 문단의 모양도 그대로 둔다.
         const shell = cell.firstElementChild;
         const dest = shell && shell.tagName !== "BR" && !from.querySelector("p,div,h1,h2,h3,h4,h5,h6,ul,ol,table,blockquote,figure") ? shell : cell;
         const content = from.cloneNode(true);
-        if (content.matches("td,th") && !content.querySelector("p,div,table") && content.textContent) {
-          const span = document.createElement("span");
-          for (const prop of CHAR_PROPS) {
-            const value = content.style.getPropertyValue(prop);
-            if (value) span.style.setProperty(prop, value);
-          }
-          if (span.style.length) { span.append(...content.childNodes); content.append(span); }
-        }
+        wrapCellText(content);
         dest.replaceChildren(...content.childNodes);
       }
       window.MGFormula?.recalcAll();
@@ -409,8 +430,14 @@
     if (start.isConnected) range.setStartAfter(start); else range.setStart(editor, 0);
     if (end.isConnected) range.setEndBefore(end); else range.setEnd(editor, editor.childNodes.length);
     // 표지 옆의 기존 공백을 브라우저가 줄바꿈 금지 공백으로 바꾼 경우에만 복구한다.
-    const following = end.nextSibling;
-    if (trailingText && following?.nodeType === 3 && following.data === "\u00a0" + trailingText.slice(1)) following.replaceData(0, 1, " ");
+    // 원본 서식이 남으면 끝 표지는 안쪽 span에, 원래 뒤따르던 공백은 그 바깥에 있다.
+    if (trailingText && cellAt(end)) {
+      const walker = document.createTreeWalker(cellAt(end), NodeFilter.SHOW_TEXT);
+      walker.currentNode = end.lastChild || end;
+      let following = walker.nextNode();
+      while (following && !following.length) following = walker.nextNode();
+      if (following?.data === "\u00a0" + trailingText.slice(1)) following.replaceData(0, 1, " ");
+    }
     start.remove();
     end.remove();
     // 그래도 상자 안에 글이 들어갔으면 밖으로 옮긴다

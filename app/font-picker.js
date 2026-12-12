@@ -175,7 +175,7 @@
     const range = window.MGNotes?.selection()?.range || MG.activeRange() || MG.ui.lastRange;
     const at = range?.startContainer;
     const element = at?.nodeType === Node.ELEMENT_NODE ? at : at?.parentElement;
-    const current = {id:familyKey(source.value), weight:element ? Number(getComputedStyle(element).fontWeight) : null};
+    const current = {id:familyKey(source.value), weight:MG.pendingFont?.(range)?.weight ?? (element ? Number(getComputedStyle(element).fontWeight) : null)};
     session = {host,source,query,current,group:"all",visible:[],index:-1,filtered:false,turn:MG.doc.turn};
     query.setAttribute("aria-expanded", "true");
     if (nativePopover) panel.showPopover();
@@ -226,9 +226,11 @@
     for (const host of document.querySelectorAll("[data-font-picker]")) {
       bind(host);
       if (session?.host === host) continue;
-      const name = document.getElementById(host.dataset.fontPicker)?.selectedOptions[0]?.textContent || "";
+      const option = document.getElementById(host.dataset.fontPicker)?.selectedOptions[0];
+      const name = option?.textContent || "";
+      const alias = window.MGFonts?.aliases?.()[familyKey(option?.value || "")];
       host.querySelector("input").value = name;
-      host.title = name;
+      host.title = alias ? name + " · 이 Mac에서는 " + alias + "로 표시" : name;
     }
   }
 

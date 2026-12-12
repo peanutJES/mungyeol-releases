@@ -103,6 +103,7 @@
     { label: "KoPub 바탕", css: '"KoPub 바탕"' },
     { label: "KoPub 돋움", css: '"KoPub 돋움"' },
     { label: "함초롬바탕", css: '"HCR Batang"' },
+    { label: "함초롬돋움", css: '"HCR Dotum"' },
     { label: "Noto Sans KR", css: '"Noto Sans KR"' },
     { label: "Noto Serif KR", css: '"Noto Serif KR"' },
     { label: "맑은 고딕", css: '"Malgun Gothic"' },
@@ -231,7 +232,14 @@
   function exec(name, value = null) {
     if (window.MGNotes?.execFormat(name, value)) return true;
     if (CELL_COMMANDS.has(name) && cellCommand(name, value)) return true;
-    restoreRange();
+    const range = restoreRange();
+    if (name === "removeFormat") typingFont = null;
+    if (name === "bold" && !doc.settings.readOnly) {
+      // 기울임 등과 달리 진하게는 글꼴명에 든 Bold와 별개다. 선택한 부분에만 굵기 속성을 준다.
+      const on = boldState(range) && (range.collapsed || !document.queryCommandIndeterm("bold"));
+      formatText(range, { weight: on ? 400 : 700, face: null });
+      return true;
+    }
     captureHistorySelection();
     if (window.MGNotes?.guardCommand(name, value)) return true;
     let decorationRemoved = false;
@@ -263,7 +271,7 @@
     if (node?.classList?.contains("mg-temp")) node = node.parentElement; // 붙이기 자리 표지
     if (node?.nodeType !== 1 || node === editor || !editor.contains(node)) return null;
     // 문단 자체를 가리키면 그 문단의 마지막 글자 자리(빈 줄이면 문단)
-    if (ADOPT_LEAF.test(node.tagName)) {
+    if (at?.nodeType !== 3 && ADOPT_LEAF.test(node.tagName)) {
       const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
       let last = null;
       for (let t = walk.nextNode(); t; t = walk.nextNode()) if (/\S/.test(t.data)) last = t;
@@ -322,7 +330,8 @@
     const weight = Number(cs.fontWeight) || 400;
     const faceEl = src.closest("[data-font-face]");
     // 고른 굵기 이름(data-font-face)은 그 글꼴을 정한 칸이나 그 안쪽에 있을 때만 믿는다(바깥 문단의 이름은 다른 글꼴의 것일 수 있다)
-    const face = weight < 600 && faceEl && fonted.contains(faceEl) ? faceEl.dataset.fontFace : "";
+    const face = faceEl && fonted.contains(faceEl) ? faceEl.dataset.fontFace : "";
+    const sourceChar = fonted.closest("[data-hwp-char]") === fonted ? fonted.dataset.hwpChar : "";
     const char = { "font-family": own("font-family"), "font-weight": String(weight), "font-size": own("font-size") || `${Math.round(parseFloat(cs.fontSize) * 7.5) / 10}pt` };
     for (const prop of ADOPT_PROPS) { const v = own(prop); if (v) char[prop] = v; }
     const tpl = document.createElement("template");
@@ -342,6 +351,7 @@
       const span = document.createElement("span");
       for (const prop of Object.keys(char)) { const v = el.style.getPropertyValue(prop); if (v) span.style.setProperty(prop, v); }
       if (face) span.dataset.fontFace = face;
+      if (sourceChar) span.dataset.hwpChar = sourceChar;
       span.dataset.mgAdopt = "1";
       span.append(...el.childNodes);
       el.append(span);
@@ -466,6 +476,10 @@
           continue;
         } else if (n === "href" && el.tagName === "A" && /^(https?:\/\/|mailto:[^?\s]+@[^?\s]+$|#[\w-]+$)/i.test(attr.value.trim())) {
           continue;
+        } else if (n === "data-hwp-char" && /^(SPAN|P|LI|DIV|BLOCKQUOTE|H[1-6])$/.test(el.tagName)) {
+          const shape = window.MGHwpChar.read(attr.value);
+          if (shape) el.setAttribute(n, JSON.stringify(shape));
+          else el.removeAttribute(n);
         } else if (n === "data-font-face" && /^(SPAN|TD|TH|P|DIV|B|I|STRONG|EM|U)$/.test(el.tagName) && singleFontFamily(cssFamily(attr.value))) {
           continue;
         } else if (el.tagName === "SPAN" && ["PAGE", "TOTAL_PAGE"].includes(el.dataset.pageField) && ["data-page-field", "data-page-format", "data-page-prefix", "data-page-suffix"].includes(n)) {
@@ -690,7 +704,7 @@
     } catch { /* 자리 못 찾음 */ }
   }
   function captureHistorySelection() {
-    if (!history.restoring && !history.timer && history.cur) { history.cur.sel = caretOffsets(); history.cur.noteFocus = historyNoteFocus(); }
+    if (!proofComposing && !history.restoring && !history.timer && history.cur) { history.cur.sel = caretOffsets(); history.cur.noteFocus = historyNoteFocus(); }
   }
   function record() {
     clearTimeout(history.timer);
@@ -699,22 +713,22 @@
     const html = snapHTML();
     const noteStyles = snapNoteStyles();
     const margins = snapMargins();
-    const { font, fontWeight } = doc.settings;
+    const { font, fontWeight, hwpDefaultChar } = doc.settings;
     if (history.cur && html === history.cur.html && noteStyles === history.cur.noteStyles && margins === history.cur.margins
-        && font === history.cur.font && fontWeight === history.cur.fontWeight) {
+        && font === history.cur.font && fontWeight === history.cur.fontWeight && hwpDefaultChar === history.cur.hwpDefaultChar) {
       history.cur.sel = caretOffsets(); history.cur.noteFocus = historyNoteFocus();
       return;
     }
     if (history.cur) history.undo.push(history.cur);
     if (history.undo.length > 300) history.undo.shift();
     history.redo = [];
-    history.cur = { html, noteStyles, margins, font, fontWeight, sel: caretOffsets(), noteFocus: historyNoteFocus() };
+    history.cur = { html, noteStyles, margins, font, fontWeight, hwpDefaultChar, sel: caretOffsets(), noteFocus: historyNoteFocus() };
     document.dispatchEvent(new CustomEvent("mg:history"));
   }
   function resetHistory() {
     clearTimeout(history.timer); history.timer = 0;
     history.undo = []; history.redo = []; history.imgIds.clear(); history.imgById.clear();
-    history.cur = { html: snapHTML(), noteStyles: snapNoteStyles(), margins: snapMargins(), font: doc.settings.font, fontWeight: doc.settings.fontWeight, sel: null, noteFocus: null };
+    history.cur = { html: snapHTML(), noteStyles: snapNoteStyles(), margins: snapMargins(), font: doc.settings.font, fontWeight: doc.settings.fontWeight, hwpDefaultChar: doc.settings.hwpDefaultChar, sel: null, noteFocus: null };
     document.dispatchEvent(new CustomEvent("mg:history"));
   }
   // 한글 글자 폭·굵기 측정값은 실행 취소 사본에 없다. 같은 모양이면 이미 잰 화면 요소를 유지한다.
@@ -765,10 +779,11 @@
     patchChildren(root, snapshot.content);
   }
   function restoreState(st) {
+    typingFont = null;
     const viewport = window.MG.captureViewport();
     const noteFocus = Object.hasOwn(st, "noteFocus") ? st.noteFocus : historyNoteFocus();
     const marginsChanged = st.margins !== snapMargins();
-    const fontChanged = st.font !== doc.settings.font || st.fontWeight !== doc.settings.fontWeight;
+    const fontChanged = st.font !== doc.settings.font || st.fontWeight !== doc.settings.fontWeight || st.hwpDefaultChar !== doc.settings.hwpDefaultChar;
     history.restoring = true;
     try {
       clearTimeout(changeTimer);
@@ -781,6 +796,8 @@
         doc.settings.font = st.font;
         if (st.fontWeight == null) delete doc.settings.fontWeight;
         else doc.settings.fontWeight = st.fontWeight;
+        if (st.hwpDefaultChar == null) delete doc.settings.hwpDefaultChar;
+        else doc.settings.hwpDefaultChar = st.hwpDefaultChar;
       }
       if (marginsChanged) doc.settings.margins = JSON.parse(st.margins);
       if (marginsChanged || fontChanged) renderPage();
@@ -891,6 +908,8 @@
     s.footerText = typeof v.footerText === "string" ? v.footerText.slice(0, 250) : "";
     s.baseSize = Number(v.baseSize) >= 6 && Number(v.baseSize) <= 30 ? Number(v.baseSize) : 10;
     s.font = singleFontFamily(v.font);
+    const baseChar = window.MGHwpChar.read(v.hwpDefaultChar);
+    if (baseChar) s.hwpDefaultChar = baseChar;
     if (Number.isInteger(v.fontWeight) && v.fontWeight >= 1 && v.fontWeight <= 1000) s.fontWeight = v.fontWeight;
     s.numberPos = NUMBER_POS[v.numberPos] ? v.numberPos : "bottom-center";
     s.numberFormat = NUMBER_FORMATS[v.numberFormat] ? v.numberFormat : "plain";
@@ -920,6 +939,7 @@
 
   function loadDocument({ title, html, settings, path = null, sourcePath = null, sourceKind = null, chartCopyReason = null, sample = false }) {
     doc.turn++;
+    typingFont = null;
     window.MGFind?.close(false);
     window.MGObjects?.clearCells();
     proofComposing = false;
@@ -947,10 +967,11 @@
     renderPage();
     reflectFontFamily(getComputedStyle(editor).fontFamily);
     resetAIThread();
+    const fontsReady = window.MGFonts?.documentLoaded();
     resetHistory();
     const { turn, settings: initial } = doc;
     const { font, fontWeight } = initial;
-    window.MGFonts?.documentLoaded()?.then(() => {
+    fontsReady?.then(() => {
       // 글꼴 확인이 끝나기 전에 편집해도 기본 글꼴 대체만으로 실행 취소 단계가 생기면 안 된다.
       if (turn !== doc.turn || (font === initial.font && fontWeight === initial.fontWeight)
           || history.cur?.font !== font || history.cur?.fontWeight !== fontWeight) return;
@@ -1504,6 +1525,39 @@
   function formatElement(range) {
     return range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
   }
+  // 커서만 있을 때는 문서 기본값이나 인접 글자를 바꾸지 않는다. 첫 입력이 끝날 때 새 글자에만 적용한다.
+  let typingFont = null;
+  function pendingFont(range) {
+    if (!typingFont || !range?.collapsed || doc.settings.readOnly || !editor.contains(range.startContainer)) return null;
+    if (proofComposing) return typingFont.style;
+    return typingFont.node === range.startContainer && typingFont.offset === range.startOffset ? typingFont.style : null;
+  }
+  function namedBold(element) {
+    const owner = element?.closest('[style*="font-weight"],b,strong,h1,h2,h3,h4,h5,h6');
+    const face = owner?.dataset.fontFace;
+    if (!face || !/^KoPub.*[ -]Bold$/i.test(face) || owner.style.fontWeight !== "700") return false;
+    return firstFontFamily(getComputedStyle(element).fontFamily).replace(/^["']|["']$/g, "") === face;
+  }
+  function boldState(range) {
+    const weight = pendingFont(range)?.weight;
+    if (weight) return weight >= 600;
+    if (!range || !editor.contains(range.startContainer)) return document.queryCommandState("bold");
+    const start = formatElement(range);
+    if (namedBold(start)) return false;
+    if (range.collapsed) return Number(getComputedStyle(start).fontWeight) >= 600;
+    return document.queryCommandState("bold");
+  }
+  function queueFont(range, patch) {
+    if (formatElement(range).closest(".locked,[contenteditable=false]")) return;
+    const previous = pendingFont(range);
+    if (!previous && history.timer) record();
+    const style = { ...previous, ...patch };
+    if (style.font && !style.weight && namedBold(formatElement(range))) style.weight = 400;
+    typingFont = { node: range.startContainer, offset: range.startOffset, style };
+    reflectFormat();
+    if ($("fb-size") && style.size) $("fb-size").value = style.size;
+    document.dispatchEvent(new CustomEvent("mg:selection"));
+  }
   function objectFontSelection() {
     const targets = window.MGObjects?.fontSelection();
     return targets && (targets.cells.length || targets.charts.length) ? targets : null;
@@ -1518,7 +1572,7 @@
     const all = pickedCells();
     if (!all) return false;
     if (doc.settings.readOnly) { toast("읽기 전용 문서예요.", "warn"); return true; }
-    const cells = all.filter(cell => !cell.closest(".locked"));
+    const cells = all.filter(cell => !cell.closest(".locked,[contenteditable=false]"));
     if (!cells.length) { toast("글자 모양을 바꾸려면 개체 보호를 먼저 풀어 주세요.", "warn"); return true; }
     const s = window.getSelection();
     const saved = s.rangeCount && editor.contains(s.getRangeAt(0).startContainer) ? s.getRangeAt(0).cloneRange() : ui.lastRange?.cloneRange();
@@ -1544,7 +1598,12 @@
       const decoration = /^(underline|strikeThrough)$/.test(name);
       const filled = cells.filter(cellHasText);
       // 켜고 끄는 모양은 고른 칸 글이 모두 이미 그 모양일 때만 끈다
-      const on = !toggle || !filled.length || !filled.every(cell => { pick(cell); return document.queryCommandState(name); });
+      const on = !toggle || !(filled.length
+        ? filled.every(cell => { pick(cell); return document.queryCommandState(name); })
+        : cells.every(cell => {
+          const style = getComputedStyle(window.MGTableKeys.textElement(cell));
+          return name === "bold" ? Number(style.fontWeight) >= 600 : name === "italic" && style.fontStyle === "italic";
+        }));
       if (decoration) window.MGHwpFit?.clearDecorations();
       for (const cell of filled) {
         const r = pick(cell);
@@ -1555,9 +1614,13 @@
       // 빈 칸은 칸에 모양을 걸어 두어 나중에 쓰는 글자가 그 모양을 따른다
       for (const cell of cells) {
         if (filled.includes(cell)) continue;
-        if (name === "bold") cell.style.fontWeight = on ? "700" : "400";
-        else if (name === "italic") cell.style.fontStyle = on ? "italic" : "normal";
-        else if (name === "foreColor") cell.style.color = value;
+        // 빈 문단·글자에 남은 별도 지정보다 칸에서 고른 굵기와 기울임이 우선한다.
+        for (const el of [cell, ...cell.querySelectorAll("[style],b,strong,i,em")]) {
+          if (el.closest(".locked,[contenteditable=false],.inline-note,.mg-chart")) continue;
+          if (name === "bold" && (el === cell || el.style.fontWeight || el.matches("b,strong"))) el.style.fontWeight = on ? "700" : "400";
+          else if (name === "italic" && (el === cell || el.style.fontStyle || el.matches("i,em"))) el.style.fontStyle = on ? "italic" : "normal";
+          else if (name === "foreColor" && (el === cell || el.style.color)) el.style.color = value;
+        }
       }
       if (decoration) window.MGHwpFit?.fit();
     });
@@ -1586,8 +1649,7 @@
     if (!targets) return false;
     const cell = targets.cells[0];
     if (cell) {
-      const text = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT).nextNode();
-      reflectFontFamily(getComputedStyle(text?.parentElement || cell).fontFamily);
+      reflectFontFamily(getComputedStyle(window.MGTableKeys.textElement(cell)).fontFamily);
     } else {
       const chart = targets.charts[0];
       const family = window.MGChart.fontFamilyOf(chart);
@@ -1599,7 +1661,7 @@
     const font = singleFontFamily(value);
     if (!font || !targets) return;
     if (doc.settings.readOnly) { toast("읽기 전용 문서예요.", "warn"); return; }
-    const cells = targets.cells.filter(cell => editor.contains(cell) && !cell.closest(".locked"));
+    const cells = targets.cells.filter(cell => editor.contains(cell) && !cell.closest(".locked,[contenteditable=false]"));
     const charts = targets.charts.filter(chart => editor.contains(chart) && !chart.closest(".locked"));
     if (!cells.length && !charts.length) { toast("글꼴을 바꾸려면 개체 보호를 먼저 풀어 주세요.", "warn"); return; }
     record();
@@ -1609,9 +1671,105 @@
     if (edited) commit();
     reflectFontFamily(font);
   }
+  function paintFont(element, { font, size, weight, face }) {
+    if (font) element.style.fontFamily = font;
+    if (size) element.style.fontSize = size + "pt";
+    if (weight) element.style.fontWeight = weight;
+    if (face) element.dataset.fontFace = face;
+    else if (font || weight) delete element.dataset.fontFace;
+  }
+  function paintBlankFont(block, style) {
+    if (style.font && !style.weight && namedBold(block)) style = { ...style, weight: 400 };
+    paintFont(block, style);
+    if (style.font) delete block.dataset.hwpChar;
+    // 한글 문서의 빈 줄에는 <br>을 여러 단계 감싼 글자 모양이 남아 있을 수 있다.
+    for (const child of block.querySelectorAll("[style],font,b,strong,[data-font-face],[data-hwp-char]")) {
+      if (style.font) {
+        child.style.removeProperty("font-family");
+        child.removeAttribute("face");
+        delete child.dataset.hwpChar;
+      }
+      if (style.weight) {
+        if (child.matches("b,strong")) child.style.fontWeight = "inherit";
+        else child.style.removeProperty("font-weight");
+      }
+      if (style.font || style.weight) delete child.dataset.fontFace;
+      if (style.size) {
+        child.style.removeProperty("font-size");
+        child.removeAttribute("size");
+      }
+      if (child.getAttribute("style") === "") child.removeAttribute("style");
+    }
+  }
+  function paintFontRun(node, from, to, style) {
+    // Bold라는 글꼴 파일 자체의 700은 새 글꼴에 붙일 진하게 속성이 아니다.
+    if (style.font && !style.weight && namedBold(node.parentElement)) style = { ...style, weight: 400 };
+    if (to < node.length) node.splitText(to);
+    const text = from ? node.splitText(from) : node;
+    // 한글 언어별 글꼴·여러 글자 모양은 바깥에 보존한다. 이미 나눈 단일 꾸밈은 재사용한다.
+    let span = text.parentElement;
+    if (!span.matches("span:not([data-hwp-char]):not([class])") || span.childNodes.length !== 1) {
+      span = document.createElement("span");
+      text.replaceWith(span);
+      span.append(text);
+    }
+    paintFont(span, style);
+    return text;
+  }
+  function formatText(range, style) {
+    // 첫 커서를 놓기 전에 도구를 고르면 편집기 자체에 커서가 잡힐 수 있다.
+    const empty = editor.children.length === 1 && editor.firstElementChild.matches("p") && blankParagraph(editor.firstElementChild);
+    if (range.collapsed && range.startContainer === editor && empty) {
+      range.setStart(editor.firstElementChild, 0);
+      range.collapse(true);
+      selectRange(range);
+    }
+    const whole = empty || coversDocument(range);
+    const root = range.commonAncestorContainer;
+    const eligible = element => !element.closest("[contenteditable=false],.inline-note,.mg-temp,.mg-ai-draft,.mg-ai-imgwait,.locked,.trk-del");
+    const parts = [], blanks = [];
+    const block = blankSizeBlock(range);
+    if (range.collapsed || block) {
+      if (!block) { queueFont(range, style); return; }
+      if (eligible(block)) blanks.push(block);
+    } else {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let node = root.nodeType === Node.TEXT_NODE ? root : walker.nextNode(); node; node = walker.nextNode()) {
+        if (!eligible(node.parentElement) || !range.intersectsNode(node)) continue;
+        const from = range.startContainer === node ? range.startOffset : 0;
+        const to = range.endContainer === node ? range.endOffset : node.length;
+        if (from < to) parts.push({node, from, to});
+      }
+      if (root.nodeType === Node.ELEMENT_NODE) {
+        for (const block of [root, ...root.querySelectorAll(HISTORY_BLOCKS)]) {
+          if (block.matches(HISTORY_BLOCKS) && eligible(block) && range.intersectsNode(block) && blankParagraph(block)) blanks.push(block);
+        }
+      }
+    }
+    if (!parts.length && !blanks.length) return;
+    typingFont = null;
+    record();
+    if (whole && style.font) {
+      doc.settings.font = style.font;
+      if (style.weight) doc.settings.fontWeight = style.weight;
+      delete doc.settings.hwpDefaultChar;
+      renderPage();
+    }
+    const original = range.cloneRange();
+    const leading = blanks[0] && parts[0] && (blanks[0].compareDocumentPosition(parts[0].node) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const trailing = blanks.length && parts.length && (blanks.at(-1).compareDocumentPosition(parts.at(-1).node) & Node.DOCUMENT_POSITION_PRECEDING);
+    for (const block of blanks) paintBlankFont(block, style);
+    const formatted = parts.map(({node, from, to}) => paintFontRun(node, from, to, style));
+    if (formatted.length) {
+      if (!leading) original.setStart(formatted[0], 0);
+      if (!trailing) original.setEnd(formatted.at(-1), formatted.at(-1).length);
+      selectRange(original);
+    }
+    rememberRange();
+    commit();
+    reflectFormat();
+  }
   function applyFontChoice(value, variant = null) {
-    // 2.6.30: 굵기별 이름(KoPubWorld바탕체 Light 등)은 그 이름 그대로 한 글꼴로 넣는다(2.6.28·2.6.29는 가족 이름 + 굵기로 묶어
-    // 굵기 값이 빠지면 Light가 Medium으로 바뀌었다)
     const family = variant?.family;
     const font = singleFontFamily(family ? cssFamily(family) : value);
     if (!font || doc.settings.readOnly) return;
@@ -1620,74 +1778,9 @@
     const targets = objectFontSelection();
     if (targets) { setObjectFont(targets, font, variant); return; }
     if (!variant && window.MGNotes?.execFormat("fontName", font)) { reflectFormat(); return; }
-    const style = element => {
-      element.style.fontFamily = font;
-      if (!variant) return;
-      element.style.fontWeight = variant.weight;
-      if (variant.face) element.dataset.fontFace = variant.face;
-    };
-    if (variant && window.MGNotes?.formatSelection(style)) { reflectFormat(); return; }
-    const range = restoreRange();
-    const whole = coversDocument(range);
-    if (whole) {
-      record();
-      // 2.6.31: 글 전체를 고르고 바꾼 글꼴은 문서 기본 글꼴도 된다(새 문단·'본문'도 그 글꼴로)
-      doc.settings.font = font;
-      delete doc.settings.fontWeight;
-      renderPage();
-    }
-    const blank = range.collapsed && blankSizeBlock(range);
-    if (blank) {
-      // 빈 줄: 그 줄에 글꼴을 주어 이어 치는 글이 이 글꼴로 나온다(글자 크기와 같은 방식)
-      record();
-      style(blank);
-      for (const child of blank.querySelectorAll("[style],font[face]")) {
-        child.style.removeProperty("font-family");
-        child.style.removeProperty("font-weight");
-        if (child.tagName === "FONT") child.removeAttribute("face");
-        delete child.dataset.fontFace;
-      }
-      if (!variant) { blank.style.removeProperty("font-weight"); delete blank.dataset.fontFace; }
-      rememberRange();
-      commit();
-    } else if (range.collapsed && !variant && editor.textContent.trim()) {
-      // 글 가운데 커서: 문서 전체 기본 글꼴을 바꾸지 않고 이어서 치는 글에만 준다(2.6.29까지는 문서 기본만 바뀌어
-      // 커서가 있던 글자 덩이의 글꼴(붙여 넣은 Medium 등)이 그대로 이어졌다)
-      exec("fontName", font);
-    } else if (range.collapsed) {
-      record();
-      doc.settings.font = font;
-      if (variant) doc.settings.fontWeight = variant.weight;
-      else delete doc.settings.fontWeight;
-      renderPage();
-      commit();
-    } else if (variant) {
-      const walker = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
-      const parts = [];
-      for (let node = range.commonAncestorContainer.nodeType === Node.TEXT_NODE ? range.commonAncestorContainer : walker.nextNode(); node; node = walker.nextNode()) {
-        if (node.parentElement.closest("[contenteditable=false],.mg-temp,.locked") || !range.intersectsNode(node)) continue;
-        const from = range.startContainer === node ? range.startOffset : 0;
-        const to = range.endContainer === node ? range.endOffset : node.length;
-        if (from < to) parts.push({node, from, to});
-      }
-      if (!parts.length) return;
-      if (!whole) record();
-      const formatted = [];
-      for (const {node, from, to} of parts) {
-        if (to < node.length) node.splitText(to);
-        const text = from ? node.splitText(from) : node;
-        const span = document.createElement("span");
-        style(span);
-        text.replaceWith(span);
-        span.append(text);
-        formatted.push(text);
-      }
-      range.setStart(formatted[0], 0);
-      range.setEnd(formatted.at(-1), formatted.at(-1).length);
-      selectRange(range);
-      commit();
-    } else exec("fontName", font);
-    reflectFontFamily(font);
+    const style = variant ? { font, weight: variant.weight, face: variant.face } : { font, face: null };
+    if (variant && window.MGNotes?.formatSelection(el => paintFont(el, style))) { reflectFormat(); return; }
+    formatText(restoreRange(), style);
   }
   function reflectStyleName(block) {
     const id = styleOf(block);
@@ -1699,10 +1792,11 @@
     const r = note?.range || activeRange() || ui.lastRange;
     if (!r) return;
     const at = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+    const pending = note ? null : pendingFont(r);
     const block = note ? at.closest("p,div") : getBlock(r.startContainer);
     reflectStyleName(at.closest(".doc-style-han-12") || block);
     for (const [cmd, act] of [["bold", "bold"], ["italic", "italic"], ["underline", "underline"], ["strikeThrough", "strike"]]) {
-      const on = document.queryCommandState(cmd);
+      const on = cmd === "bold" && !note ? boldState(r) : document.queryCommandState(cmd);
       for (const b of document.querySelectorAll(`[data-action="${act}"]`)) b.setAttribute("aria-pressed", on);
       if (note) document.querySelector(`[data-fb="${act}"]`)?.setAttribute("aria-pressed", on);
     }
@@ -1716,10 +1810,10 @@
     const el = formatElement(r);
     if (el && (note || editor.contains(el))) {
       const cs = getComputedStyle(el);
-      const pt = Math.round(parseFloat(cs.fontSize) * 0.75 * 2) / 2;
+      const pt = pending?.size ?? Math.round(parseFloat(cs.fontSize) * 0.75 * 2) / 2;
       if (document.activeElement !== $("font-size")) $("font-size").value = pt;
       if (note && $("fb-size") && document.activeElement !== $("fb-size")) $("fb-size").value = pt;
-      if (note || !reflectObjectFont()) reflectFontFamily(cs.fontFamily);
+      if (note || !reflectObjectFont()) reflectFontFamily(pending?.font || cs.fontFamily);
       const lh = block ? parseFloat(block.style.lineHeight) : NaN;
       if (document.activeElement !== $("line-height")) $("line-height").value = Number.isFinite(lh) ? String(lh) : "1.7";
       if (note && $("fb-lh") && document.activeElement !== $("fb-lh")) {
@@ -1859,6 +1953,7 @@
     commit(); reflectFormat();
   }
   function applyStyle(id) {
+    typingFont = null;
     const st = STYLES.find(s => s.id === id);
     if (!st || doc.settings.readOnly) return;
     if (st.character) { pageNumberStyle(); return; }
@@ -1912,7 +2007,7 @@
   // 2.6.31: '본문'을 고르면 그 문단 글자에 따로 준 글꼴(붙여 넣은 Medium 등)을 지워 문서 기본 글꼴(KoPub 바탕 Light)로 돌린다.
   // 2.6.30까지는 문단 모양만 바꾸고 글꼴은 남겨 '본문'을 골라도 Medium 그대로였다. 진하게·크기·색은 그대로 둔다.
   function plainBodyFont(block) {
-    for (const el of [block, ...block.querySelectorAll("[style],font[face],[data-font-face]")]) {
+    for (const el of [block, ...block.querySelectorAll("[style],font[face],[data-font-face],[data-hwp-char]")]) {
       if (el.closest('[contenteditable="false"],.inline-note,[data-note-html]') && el !== block) continue;
       el.style.removeProperty("font-family");
       const weight = el.style.fontWeight;
@@ -1920,59 +2015,42 @@
       if (!el.getAttribute("style")) el.removeAttribute("style");
       if (el.tagName === "FONT") el.removeAttribute("face");
       delete el.dataset.fontFace;
+      delete el.dataset.hwpChar;
     }
   }
   // 문서 글 전체를 고른 상태인가(앞뒤에 빈칸만 남음)
   function coversDocument(range) {
     if (!range || range.collapsed || !editor.contains(range.commonAncestorContainer)) return false;
+    // 앞뒤에 고르지 않은 빈 문단이 남으면 그 줄의 기본 글꼴까지 바꾸지 않는다.
+    if (editor.firstElementChild && (!range.intersectsNode(editor.firstElementChild) || !range.intersectsNode(editor.lastElementChild))) return false;
     const before = document.createRange(), after = document.createRange();
     before.setStart(editor, 0); before.setEnd(range.startContainer, range.startOffset);
     after.setStart(range.endContainer, range.endOffset); after.setEnd(editor, editor.childNodes.length);
     return !before.toString().trim() && !after.toString().trim() && !!range.toString().trim();
   }
+  function blankParagraph(block) {
+    // A paragraph containing a picture, note, field, or nested block is not an empty line.
+    return !block.textContent.trim() && !block.querySelector(':not(br,span,b,i,u,s,strong,em,font,mark,sub,sup),[contenteditable="false"]');
+  }
   function blankSizeBlock(range) {
     const block = getBlock(range.startContainer);
-    if (!block || !block.contains(range.endContainer) || block.textContent.trim()) return null;
-    // A paragraph containing a picture, note, field, or nested block is not an empty line.
-    if (block.querySelector(':not(br,span,b,i,u,s,strong,em,font,mark,sub,sup),[contenteditable="false"]')) return null;
+    if (!block || !block.contains(range.endContainer) || !blankParagraph(block)) return null;
     return range.collapsed || range.toString() === block.textContent ? block : null;
   }
   function stepFontSize(delta) {
     if (!window.MGNotes?.selection() && cellFontSize(null, delta)) return;
     const range = window.MGNotes?.selection()?.range || activeRange() || ui.lastRange;
     const element = range && formatElement(range);
-    const pt = element?.isConnected ? parseFloat(getComputedStyle(element).fontSize) * 0.75 : Number($("font-size").value);
+    const pt = pendingFont(range)?.size ?? (element?.isConnected ? parseFloat(getComputedStyle(element).fontSize) * 0.75 : Number($("font-size").value));
     setFontSize(Math.round(pt * 100) / 100 + delta);
   }
   function setFontSize(size) {
+    if (doc.settings.readOnly) return;
     const v = Math.max(6, Math.min(96, Number(size) || 11));
     if (window.MGNotes?.formatSelection((n) => { n.style.fontSize = `${v}pt`; })) { reflectFormat(); return; }
     if (cellFontSize(v)) return;
-    const r = restoreRange();
-    const blank = blankSizeBlock(r);
-    if (blank) {
-      record();
-      blank.style.fontSize = `${v}pt`;
-      // Enter in an imported document can copy several styled spans around the placeholder <br>.
-      for (const child of blank.querySelectorAll('[style],font[size]')) {
-        child.style.removeProperty("font-size");
-        if (child.tagName === "FONT") child.removeAttribute("size");
-      }
-      rememberRange();
-      commit();
-      reflectFormat();
-      if ($("fb-size")) $("fb-size").value = v;
-      return;
-    }
-    if (r.collapsed) { $("font-size").value = v; return; }
-    document.execCommand("fontSize", false, "7");
-    for (const n of editor.querySelectorAll('font[size="7"], span[style*="xxx-large"]')) {
-      n.removeAttribute("size");
-      n.style.fontSize = `${v}pt`;
-    }
-    $("font-size").value = v;
-    rememberRange();
-    changed();
+    formatText(restoreRange(), { size: v });
+    if ($("fb-size")) $("fb-size").value = v;
   }
   function setLineHeight(value) {
     if (window.MGNotes?.formatParagraphs((block) => { block.style.lineHeight = String(value); })) { reflectFormat(); return; }
@@ -3088,7 +3166,7 @@
     selbar.classList.toggle("no-type", availableWidth < 640 || wrapped);
     if (!selbar.classList.contains("no-type")) { window.MGFontPicker?.refresh(); selbarSizeReflect(r); }
     reflectMark();
-    for (const [cmd, act] of [["bold", "bold"], ["italic", "italic"], ["underline", "underline"], ["strikeThrough", "strike"]]) selbar.querySelector(`[data-action="${act}"]`)?.setAttribute("aria-pressed", document.queryCommandState(cmd));
+    for (const [cmd, act] of [["bold", "bold"], ["italic", "italic"], ["underline", "underline"], ["strikeThrough", "strike"]]) selbar.querySelector(`[data-action="${act}"]`)?.setAttribute("aria-pressed", cmd === "bold" ? boldState(r) : document.queryCommandState(cmd));
     const w = selbar.offsetWidth, h = selbar.offsetHeight;
     const mid = (Math.min(first.left, last.left) + Math.max(first.right, last.right)) / 2;
     const x = Math.max(Math.max(0, c.left) + 8, Math.min(mid - w / 2, Math.min(c.right, innerWidth) - w - 8));
@@ -3513,13 +3591,48 @@
       after.collapse(false); after.setEnd(editor, editor.childNodes.length);
       const left = before.toString().length, right = after.toString().length;
       selectRange(range);
-      const applied = /\n/.test(answer) ? insertAdopted(textToParas(answer), range) : exec("insertText", answer);
+      // 요소 경계에서 고른 경우 앞 글자 대신 선택 안의 첫 글자 모양을 쓴다.
+      const multiline = answer.includes("\n");
+      const source = multiline && textRuns(editor).parts.find(part => part.end > left)?.node;
+      const owner = source?.parentElement?.closest('[style*="font-family"],font[face],[data-hwp-char]');
+      const mark = owner?.dataset.hwpChar;
+      const face = owner?.dataset.fontFace;
+      const startStyle = source ? getComputedStyle(source.parentElement) : null;
+      const startFont = startStyle && {
+        fontFamily: firstFamily(startStyle.fontFamily), fontSize: startStyle.fontSize,
+        fontWeight: startStyle.fontWeight, fontStyle: startStyle.fontStyle
+      };
+      const applied = multiline ? insertAdopted(textToParas(answer), source || range) : exec("insertText", answer);
       if (!applied) throw new Error("글을 바꾸지 못했어요. 편집할 위치를 확인해 주세요.");
       // Chromium은 끝의 새 문단을 바로 뒤 글의 상자 안으로 합칠 수 있다.
       const { parts, text: body } = textRuns(editor);
-      const added = rangeFor(parts, left, body.length - right);
+      let added = rangeFor(parts, left, body.length - right);
       if (added) {
         wrapAISelection(added);
+        if (startFont) {
+          // Chromium이 앞뒤 문단을 합치며 버린 글자 모양은 새 글에만 복구한다.
+          const end = body.length - right;
+          for (const {node, start, end:to} of textRuns(editor).parts) {
+            if (start >= end || to <= left || !node.length) continue;
+            const parent = node.parentElement;
+            const cs = getComputedStyle(parent);
+            if (!mark && !face && cs.fontWeight === startFont.fontWeight && cs.fontSize === startFont.fontSize &&
+                cs.fontStyle === startFont.fontStyle && firstFamily(cs.fontFamily) === startFont.fontFamily) continue;
+            if (to > end) node.splitText(end - start);
+            const part = start < left ? node.splitText(left - start) : node;
+            const span = document.createElement("span");
+            span.style.fontFamily = cssFamily(startFont.fontFamily);
+            span.style.fontSize = parseFloat(startFont.fontSize) * .75 + "pt";
+            span.style.fontWeight = startFont.fontWeight;
+            span.style.fontStyle = startFont.fontStyle;
+            if (mark) span.dataset.hwpChar = mark;
+            if (face) span.dataset.fontFace = face;
+            part.replaceWith(span);
+            span.append(part);
+            if (mark) window.MGHwpChar.formatText(part);
+          }
+          added = rangeFor(textRuns(editor).parts, left, end);
+        }
         added.collapse(false);
         selectRange(added);
       }
@@ -4114,6 +4227,7 @@
   document.addEventListener("selectionchange", () => {
     document.dispatchEvent(new CustomEvent("mg:selection"));
     const range = activeRange();
+    if (typingFont && range && !proofComposing && !pendingFont(range)) typingFont = null;
     if (window.MGNotes?.selection({ remembered: false })) { reflectFormat(); captureHistorySelection(); }
     else if (range) {
       if (document.activeElement === editor) window.MGNotes?.clearSelection();
@@ -4122,21 +4236,84 @@
       if (ui.inspector === "format") reflectFormat();
       else {
         reflectStyleName(formatElement(range).closest(".doc-style-han-12") || getBlock(range.startContainer));
-        if (!reflectObjectFont()) reflectFontFamily(getComputedStyle(formatElement(range)).fontFamily);
+        if (!reflectObjectFont()) reflectFontFamily(pendingFont(range)?.font || getComputedStyle(formatElement(range)).fontFamily);
       }
       if (ui.inspector === "ai") updateScopeNote();
     }
     clearTimeout(selbarTimer);
     selbarTimer = setTimeout(placeSelbar, 180);
   });
+  // 서로 다른 글꼴의 경계에서 Enter를 누르면 Chromium은 오른쪽 글꼴로 이동한다.
+  // 왼쪽에서 직접 지정한 글자 모양은 다음 입력에만 이어 주고 뒤에 있던 글은 유지한다.
+  function carryFontAcrossBreak(range) {
+    if (!range?.collapsed || range.startContainer.nodeType !== Node.TEXT_NODE || range.startOffset !== range.startContainer.length) return;
+    const block = getBlock(range.startContainer);
+    if (!block) return;
+    const tail = range.cloneRange();
+    tail.setEnd(block, block.childNodes.length);
+    if (!tail.toString()) return;
+    const style = {};
+    const start = formatElement(range);
+    for (let element = start; element && element !== block; element = element.parentElement) {
+      if (element.hasAttribute("data-hwp-char")) break;
+      if (element.style.fontFamily && !style.font) {
+        style.font = element.style.fontFamily;
+        style.face = element.dataset.fontFace;
+      }
+      if (element.style.fontSize && !style.size) style.size = Math.round(parseFloat(getComputedStyle(start).fontSize) * 75) / 100;
+      if (element.style.fontWeight && !style.weight) style.weight = Number(getComputedStyle(start).fontWeight);
+    }
+    if (style.font || style.size || style.weight) typingFont = { node: range.startContainer, offset: range.startOffset, style };
+  }
+  function finishTypingFont(data, newline = false) {
+    if (!typingFont) return;
+    const { style } = typingFont;
+    typingFont = null;
+    const r = activeRange();
+    if (!r?.collapsed || doc.settings.readOnly || formatElement(r).closest(".locked,[contenteditable=false]")) return;
+    if (newline) {
+      const blank = blankSizeBlock(r);
+      if (blank) paintBlankFont(blank, style);
+      else typingFont = { node: r.startContainer, offset: r.startOffset, style };
+      return;
+    }
+    // 조합 도중 노드를 쪼개면 첫 자모가 중복된다. 확정된 문자열과 일치하는 경우에만 감싼다.
+    const node = r.startContainer, to = r.startOffset;
+    if (!data || node.nodeType !== Node.TEXT_NODE || to < data.length) return;
+    const from = to - data.length;
+    if (node.data.slice(from, to).replace(/\u00a0/g, " ") !== data.replace(/\u00a0/g, " ")) return;
+    const text = paintFontRun(node, from, to, style);
+    r.setStart(text, text.length);
+    r.collapse(true);
+    rememberRange();
+  }
   editor.addEventListener("input", (e) => {
-    changed(); hideSelbar();
+    if (!e.isComposing && !proofComposing) {
+      finishTypingFont(e.data, e.inputType === "insertParagraph" || e.inputType === "insertLineBreak");
+      if (e.data && /^(insertText|insertCompositionText|insertReplacementText)$/.test(e.inputType)) window.MGHwpChar.formatText(activeRange()?.startContainer);
+    }
+    changed(!proofComposing); hideSelbar();
     // 되돌리기 단위: 한글처럼 낱말 끝(띄어쓰기·문장 부호)과 Enter에서 한 단계를 끊는다. 쉬지 않고 써도 한꺼번에 사라지지 않는다
     if (!e.isComposing && (e.inputType === "insertParagraph" || e.inputType === "insertLineBreak" || (e.inputType === "insertText" && /[\s.,!?…:;)\]」』]$/.test(e.data || "")))) { clearTimeout(history.timer); record(); }
   });
-  editor.addEventListener("compositionstart", () => { proofComposing = true; });
-  editor.addEventListener("compositionend", () => { proofComposing = false; refreshDocument(); });
+  editor.addEventListener("compositionstart", () => {
+    if (!pendingFont(activeRange())) typingFont = null;
+    captureHistorySelection();
+    proofComposing = true;
+    clearTimeout(history.timer);
+  });
+  editor.addEventListener("compositionend", (e) => {
+    proofComposing = false;
+    if (e.data) {
+      finishTypingFont(e.data);
+      window.MGHwpChar.formatText(activeRange()?.startContainer);
+    }
+    if (history.timer || e.data) { clearTimeout(history.timer); history.timer = setTimeout(record, 450); }
+    refreshDocument();
+  });
   editor.addEventListener("beforeinput", (e) => {
+    if (typingFont && !proofComposing && (!pendingFont(activeRange()) || !/^(insertText|insertParagraph|insertLineBreak|insertCompositionText)$/.test(e.inputType))) typingFont = null;
+    if (!typingFont && !e.defaultPrevented && !e.isComposing && (e.inputType === "insertParagraph" || e.inputType === "insertLineBreak")) carryFontAcrossBreak(activeRange());
     if (e.inputType === "historyUndo") { e.preventDefault(); undo(); }
     else if (e.inputType === "historyRedo") { e.preventDefault(); redo(); }
     else captureHistorySelection();
@@ -4437,6 +4614,7 @@
     window.MGFontPicker?.refresh();
   }
   async function pickFonts() {
+    await window.MGFonts?.macReady?.();
     const probes = FONTS.filter(font => !window.MGBundledFonts?.has(font.css));
     await Promise.allSettled(probes.map((f) => document.fonts.load(`16px ${f.css}`, "가A")));
     const ctx = document.createElement("canvas").getContext("2d");
@@ -4528,7 +4706,7 @@
     tablePicker, insertChart, shapeMenu, insertNote, insertLink, insertFormula, insertSymbol, insertImage, renumberNotes, pageBreak, privacyCheck, proofList, notesList,
     undo, redo, commit, record, history, settle,
     runAI, polishSelection, openAISetup, modelStorageRow, loadAIStatus, renderMarkdownLite, menus, actions, welcome, loadDocument, placeSelbar, hideSelbar,
-    refreshFontChoices: fillFontSelect, reflectFontFamily, applyFontChoice, objectFontSelection, setObjectFont, pickedCells, inPickedCells,
+    refreshFontChoices: fillFontSelect, reflectFontFamily, applyFontChoice, pendingFont, boldState, objectFontSelection, setObjectFont, pickedCells, inPickedCells,
   };
   window.__mg = window.MG;
   const startApp = () => start().catch((err) => { console.error(err); toast(err.message || "시작하지 못했어요.", "warn"); });

@@ -361,7 +361,9 @@ const PX = 75;
 const NS = 'xmlns:ha="http://www.hancom.co.kr/hwpml/2011/app" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hp10="http://www.hancom.co.kr/hwpml/2016/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hhs="http://www.hancom.co.kr/hwpml/2011/history" xmlns:hm="http://www.hancom.co.kr/hwpml/2011/master-page" xmlns:hpf="http://www.hancom.co.kr/schema/2011/hpf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf/" xmlns:ooxmlchart="http://www.hancom.co.kr/hwpml/2016/ooxmlchart" xmlns:hwpunitchar="http://www.hancom.co.kr/hwpml/2016/HwpUnitChar" xmlns:epub="http://www.idpf.org/2007/ops" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"';
 const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>';
 const LANGS = ["HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL", "USER"];
-const ALL7 = (v) => `hangul="${v}" latin="${v}" hanja="${v}" japanese="${v}" other="${v}" symbol="${v}" user="${v}"`;
+const ALL7 = value => LANGS.map((lang, i) => `${lang.toLowerCase()}="${Array.isArray(value) ? value[i] : value}"`).join(" ");
+// 브라우저는 변환 코드를 먼저 불러온다. 편집기가 준비되어 변환할 때 공통 검증기를 찾는다.
+const charInfo = () => typeof window === "object" && window.MGHwpChar || require("./src/hwp-char");
 
 // ---------------------------------------------------------------- 작은 도구
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -595,6 +597,34 @@ function faceOf(family) {
   return name;
 }
 
+// 원본 글자 모양 중 화면에서 바꾸지 않은 속성만 남긴다. 편집 중 새로 감싼 span은
+// 같은 글꼴을 다시 지정하더라도 조상에 저장된 언어별 글꼴보다 우선한다.
+function preservedChar(source, c, family, weight, size, base = false) {
+  const m = charInfo().read(source);
+  if (!m) return null;
+  const i = charInfo().scripts.indexOf(m.s), original = m.f[i];
+  const shown = faceOf(JSON.stringify(original));
+  const cssWeight = c.weight || (c.bold ? 700 : 400);
+  const originalWeight = m.b ? 700 : hwpxFont.cutWeight(original) || 400;
+  // 화면의 묶음 이름·굵기별 이름 변환은 사용자가 글꼴을 바꾼 경우와 구별한다.
+  const grouped = /^KoPub(?:World)?\s*(?:바탕체?|돋움체?|Batang|Dotum)$/i.test(original) &&
+    hwpxFont.nativeFont(shown,originalWeight,false,true).face === c.face;
+  const pretendard = !m.b && /^Pretendard$/i.test(hwpxFont.baseFamily(original)) && c.face === "Pretendard";
+  if (!family || c.face !== shown && c.face !== original && !grouped && !pretendard) delete m.f;
+  if (!m.f || !weight || cssWeight !== originalWeight) {
+    delete m.b;
+    if (weight && cssWeight !== 400 && cssWeight !== 700) delete m.f;
+  }
+  // 문서 설정은 글자 크기 자체를, span은 언어별 상대 크기를 반영한 표시 크기를 담는다.
+  if (base) m.base = true;
+  else {
+    if (!size || Math.abs(c.size * 100 - m.z * (m.q?.[i] || 100) / 100) > 0.01) delete m.q;
+    if (m.r && R(c.ratio || 100) !== m.r[i]) delete m.r;
+    if (m.p && R(c.spacing || 0) !== m.p[i]) delete m.p;
+  }
+  return m;
+}
+
 // ---------------------------------------------------------------- 그림 크기
 function imageInfo(buf) {
   const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -753,6 +783,7 @@ function normSettings(v) {
     baseSize: n(v.baseSize, 11, 6, 72),
     font: typeof v.font === "string" && v.font.trim() ? v.font : null,
     fontWeight: Number(v.fontWeight) >= 1 && Number(v.fontWeight) <= 1000 ? Number(v.fontWeight) : null,
+    hwpDefaultChar: charInfo().read(v.hwpDefaultChar),
     noteFormat: { footnote: normNoteFormat(v.noteFormat?.footnote, true), endnote: normNoteFormat(v.noteFormat?.endnote, false) },
     noteStyles: Object.fromEntries(["footnote", "endnote"].map((kind) => [kind, typeof v.noteStyles?.[kind] === "string" && v.noteStyles[kind].trim() ? v.noteStyles[kind].slice(0, 10000) : DEFAULT_NOTE_STYLE])),
     columns: R(n(v.columns, 1, 1, 8)),
@@ -807,6 +838,7 @@ class Builder {
     this.fill({ brush: false });
     this.fill({ brush: true });
     this.base = { size: s.baseSize, face: this.face0, weight: s.fontWeight, exactWeight: s.fontWeight != null, bold: s.fontWeight >= 600, color: "#000000", shade: "none" };
+    if (s.hwpDefaultChar) this.base.native = preservedChar(s.hwpDefaultChar, this.base, s.font, s.fontWeight, true, true);
     this.charPr({ ...this.base, useFontSpace: false });
     this.paraPr({ align: "JUSTIFY", lh: 160, keepWord: false });
     this.noteBase = { size: 9, face: "함초롬바탕", useFontSpace: false };
@@ -868,6 +900,19 @@ class Builder {
       b: font.bold, i: !!c.italic, u: !!c.underline, st: !!c.strike, uc: c.ucolor || c.color || "#000000", sc: c.scolor || c.color || "#000000", sup: !!c.sup && !c.sub, sub: !!c.sub, sp: clamp(R(c.spacing || 0), -50, 50), sym: c.emph ? "DOT_ABOVE" : "NONE",
       fs: c.useFontSpace !== false, kern: c.useKerning === true, ratio: clamp(R(c.ratio || 100), 50, 200),
     };
+    const m = c.native;
+    if (m) {
+      if (m.f) {
+        k.f = m.f.map(face => this.face(face));
+        // 굵기 이름이 붙은 글꼴과 한글의 별도 '진하게' 속성은 구분한다.
+        k.b = m.b ?? !!c.bold;
+      }
+      if (m.q) { if (!m.base) k.h = m.z; k.rel = m.q; }
+      if (m.r) k.ratio = m.r;
+      if (m.p) k.sp = m.p;
+      if (m.y) k.offset = m.y;
+      if (k.u && k.st && m.u && m.k && k.uc.toUpperCase() === m.u.toUpperCase()) k.sc = m.k;
+    }
     const key = JSON.stringify(k);
     if (!this.charIdx.has(key)) { this.charIdx.set(key, this.charPrs.length); this.charPrs.push(k); }
     return this.charIdx.get(key);
@@ -956,6 +1001,22 @@ class Builder {
     if (st["font-stretch"] === "normal") c.ratio = 100;
     else if (/^\d+(?:\.\d+)?%$/.test(st["font-stretch"] || "")) c.ratio = clamp(parseFloat(st["font-stretch"]), 50, 200);
     if (st["text-emphasis"] || st["text-emphasis-style"] || st["-webkit-text-emphasis"] || st["-webkit-text-emphasis-style"]) c.emph = !/none/.test(st["text-emphasis"] || st["text-emphasis-style"] || st["-webkit-text-emphasis"] || st["-webkit-text-emphasis-style"]);
+    if (node.attrs["data-hwp-char"]) {
+      c.native = preservedChar(node.attrs["data-hwp-char"], c, ownFace, st["font-weight"], st["font-size"]);
+    } else if (c.native) {
+      const m = { ...c.native };
+      if (ownFace || hasExactFace || tag === "font" && node.attrs.face) { delete m.f; delete m.b; }
+      if (st["font-weight"] || tag === "b" || tag === "strong" || c.bold !== parent.bold) {
+        delete m.b;
+        if (c.weight && ![400,700].includes(c.weight)) delete m.f;
+      }
+      if (st["font-size"] || c.size !== parent.size) delete m.q;
+      if (st["font-stretch"]) delete m.r;
+      if (st["letter-spacing"]) delete m.p;
+      if (st["vertical-align"] || tag === "sup" || tag === "sub") delete m.y;
+      if (decoColor) { delete m.u; delete m.k; }
+      c.native = m;
+    }
     return c;
   }
 
@@ -1873,7 +1934,7 @@ class Builder {
         (f.brush ? `<hc:fillBrush><hc:winBrush faceColor="${f.face || "none"}" hatchColor="#999999" alpha="0"/></hc:fillBrush>` : "") + "</hh:borderFill>";
     }).join("");
     const chars = this.charPrs.map((c, i) => `<hh:charPr id="${i}" height="${c.h}" textColor="${c.color}" shadeColor="${c.shade}" useFontSpace="${c.fs ? 1 : 0}" useKerning="${c.kern ? 1 : 0}" symMark="${c.sym}" borderFillIDRef="2">` +
-      `<hh:fontRef ${ALL7(c.f)}/><hh:ratio ${ALL7(c.ratio)}/><hh:spacing ${ALL7(c.sp)}/><hh:relSz ${ALL7(100)}/><hh:offset ${ALL7(0)}/>` +
+      `<hh:fontRef ${ALL7(c.f)}/><hh:ratio ${ALL7(c.ratio)}/><hh:spacing ${ALL7(c.sp)}/><hh:relSz ${ALL7(c.rel || 100)}/><hh:offset ${ALL7(c.offset || 0)}/>` +
       (c.i ? "<hh:italic/>" : "") + (c.b ? "<hh:bold/>" : "") +
       `<hh:underline type="${c.u ? "BOTTOM" : "NONE"}" shape="SOLID" color="${c.uc || c.color}"/><hh:strikeout shape="${c.st ? "SOLID" : "NONE"}" color="${c.sc || c.color}"/>` +
       `<hh:outline type="NONE"/><hh:shadow type="NONE" color="#C0C0C0" offsetX="10" offsetY="10"/>` +
@@ -2090,18 +2151,12 @@ function fontFamily(face, keepNamedCut = false, single = false) {
   return single ? names[0] : names.join(",") + "," + fallback;
 }
 
-function fontScript(char, previous) {
-  if (/^[\s\p{M}\u200c\u200d\u2060]$/u.test(char)) return previous || "h";
-  if (/\p{Script=Hangul}/u.test(char)) return "h";
-  if (/[\x21-\x7e\p{Script=Latin}]/u.test(char)) return "l";
-  if (/\p{Script=Han}/u.test(char)) return "c";
-  if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(char)) return "j";
-  if (/[\p{S}\p{P}]/u.test(char)) return "s";
-  if (/\p{Co}/u.test(char)) return "u";
-  return "o";
-}
-
 async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) {
+  const { scriptOf: fontScript, fromShape } = typeof window === "object" && window.MGHwpChar || require("./src/hwp-char");
+  const originalChar = (shape, script) => {
+    const data = fromShape(shape,script);
+    return data ? ` data-hwp-char="${esc(JSON.stringify(data))}"` : "";
+  };
   const doc = ext === "hwp" ? await hangul.parseHwp(bytes, inflate) : await hangul.parseHwpx(bytes, inflate);
   const chartWarnings = doc.chartWarnings || new Set();
   const chartsRead = new Set();
@@ -2387,8 +2442,8 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
         }
         const c = p.text[i];
         if (c == null || c === "\u0000") continue;
-        // A binary paragraph's structural end is outside the selected text of a multi-paragraph memo.
-        if (c === "\r" && i === p.text.length - 1 && activeMemos.size) continue;
+        // HWP 마지막 CR은 문단 종료 기호다. 사용자가 Shift+Enter로 넣은 LF만 줄 바꿈으로 둔다.
+        if (ext === "hwp" && c === "\r" && i === p.text.length - 1) continue;
         if (typeof c === "object") {
           // 표를 지우거나 캡션을 떼어 저장했던 파일에도 번호 필드는 본문에 남아 있다.
           if (c.type === "autonum" && ["TABLE", "PICTURE", "FIGURE"].includes(c.kind)) {
@@ -2396,7 +2451,7 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
             const label = (c.prefix || "") + (c.display || c.number) + (c.suffix || "");
             const attr = esc(JSON.stringify(c));
             const css = runStyle(shape, faces.h || faces.l, "h");
-            html += `<span data-hwp-caption="${attr}" style="${esc(css)}">${esc(label)}</span>`;
+            html += `<span data-hwp-caption="${attr}" style="${esc(css)}"${originalChar(shape,"h")}>${esc(label)}</span>`;
           } else if (inNote && c.type === "autonum") afterNumber = true;
           else if (inPageArea && c.type === "autonum" && ["PAGE", "TOTAL_PAGE"].includes(c.kind)) {
             const attrs = [["format", c.format], ["prefix", c.prefix], ["suffix", c.suffix]].filter(([, value]) => typeof value === "string");
@@ -2425,7 +2480,7 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
           const face = faces[script] || faces.h || faces.l;
           const style = runStyle(shape, face, script);
           const chosenFace = !shape?.bold && hwpxFont.cutWeight(face) ? ` data-font-face="${esc(face)}"` : "";
-          byScript.set(script, style ? ` style="${esc(style)}"${chosenFace}` : "");
+          byScript.set(script, style ? ` style="${esc(style)}"${chosenFace}${originalChar(shape, script)}` : "");
         }
         const nextStyle = byScript.get(script);
         if (nextStyle !== activeStyle) { flush(); activeStyle = nextStyle; }
@@ -2438,7 +2493,7 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
     }
     if (activeLink != null) html += "</a>";
     // 문단 끝 줄 바꿈 뒤에도 커서를 둘 수 있게 크로미엄의 마지막 빈 줄 자리표를 복원한다.
-    if (p.text.at(-1) === "\n") html += "<br>";
+    if (p.text.at(ext === "hwp" && p.text.at(-1) === "\r" ? -2 : -1) === "\n") html += "<br>";
     linkState.id = activeLink;
     linkState.href = activeLink == null ? null : activeHref;
     html += closeMemos();
@@ -2496,13 +2551,16 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
     if (firstShape?.color) props.push(`color:${firstShape.color}`);
     const firstText = p.text.slice(runs[0][0], runs[1]?.[0]).find((ch) => typeof ch === "string" && /\S/.test(ch) && ch !== "\u0000");
     const firstFaces = firstShape?.face;
-    const strutFace = firstFaces && (firstFaces[firstText ? fontScript(firstText) : "h"] || firstFaces.h || firstFaces.l);
+    const strutScript = firstText ? fontScript(firstText) : "h";
+    const strutFace = firstFaces && (firstFaces[strutScript] || firstFaces.h || firstFaces.l);
     const strut = fontFamily(strutFace);
     if (strut) props.push(`font-family:${strut}`);
     const blankCut = !firstText && firstShape && hwpxFont.cutWeight(strutFace);
     if (!firstText && firstShape) props.push(`font-weight:${firstShape.bold ? "bold" : blankCut || 400}`);
     const style = props.length ? ` style="${esc(props.join(";"))}"` : "";
     const attributes = [];
+    const charAttr = !inNote && originalChar(firstShape,strutScript);
+    if (charAttr) attributes.push(charAttr.trim());
     if (blankCut && !firstShape.bold) attributes.push(`data-font-face="${esc(strutFace)}"`);
     if (leadingBookmark) attributes.push(`id="${esc(bookmarkId(leadingBookmark.name))}"`, `data-bookmark="${esc(leadingBookmark.name)}"`);
     const level = value => Number.isInteger(value) && value >= 1 && value <= 10 ? value : null;
@@ -2670,7 +2728,9 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
   const paper = Object.entries(KNOWN_PAPERS).find(([, size]) => size.every((mm, i) => Math.abs(mm - sizesMM[i]) < 0.5))?.[0];
   const normal = doc.styles?.find(style => style?.type === "PARA" && (style.engName === "Normal" || style.name === "바탕글"));
   const normalShape = normal && doc.charShapes[normal.cs], normalFace = normalShape?.face?.h || normalShape?.face?.l;
+  const baseChar = fromShape(normalShape, "h");
   const settings = {
+    ...(baseChar ? {hwpDefaultChar:baseChar} : {}),
     ...(normalFace ? {font:fontFamily(normalFace,normalShape.bold,true), fontWeight:normalShape.bold ? 700 : hwpxFont.cutWeight(normalFace) || 400} : {}),
     orientation,
     paper: paper || "custom",

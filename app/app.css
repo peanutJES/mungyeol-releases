@@ -12,9 +12,15 @@
 @font-face { font-family: "MG Sans Win"; font-weight: 350 549; src: local("Segoe UI Variable Text"); }
 @font-face { font-family: "MG Sans Win"; font-weight: 550 749; src: local("Segoe UI Variable Text Semibold"); }
 @font-face { font-family: "MG Sans Win"; font-weight: 750 1000; src: local("Segoe UI Variable Text Bold"); }
-@font-face { font-family: "산돌고딕 Neo"; font-weight: 100 349; src: local("AppleSDGothicNeo-Light"), local("AppleSDGothicNeoL00"); }
-@font-face { font-family: "산돌고딕 Neo"; font-weight: 350 549; src: local("AppleSDGothicNeo-Regular"), local("AppleSDGothicNeoM00"); }
-@font-face { font-family: "산돌고딕 Neo"; font-weight: 550 1000; src: local("AppleSDGothicNeo-Bold"), local("AppleSDGothicNeoB00"); }
+@font-face { font-family: "산돌고딕 Neo"; font-weight: 100; src: local("AppleSDGothicNeo-Thin"), local("AppleSDGothicNeoT00"); }
+@font-face { font-family: "산돌고딕 Neo"; font-weight: 200; src: local("AppleSDGothicNeo-UltraLight"), local("AppleSDGothicNeoUL00"); }
+@font-face { font-family: "산돌고딕 Neo"; font-weight: 300; src: local("AppleSDGothicNeo-Light"), local("AppleSDGothicNeoL00"); }
+@font-face { font-family: "산돌고딕 Neo"; font-weight: 400; src: local("AppleSDGothicNeo-Regular"), local("AppleSDGothicNeoR00"); }
+@font-face { font-family: "산돌고딕 Neo"; font-weight: 500; src: local("AppleSDGothicNeo-Medium"), local("AppleSDGothicNeoM00"); }
+@font-face { font-family: "산돌고딕 Neo"; font-weight: 600; src: local("AppleSDGothicNeo-SemiBold"), local("AppleSDGothicNeoSB00"); }
+@font-face { font-family: "산돌고딕 Neo"; font-weight: 700; src: local("AppleSDGothicNeo-Bold"), local("AppleSDGothicNeoB00"); }
+@font-face { font-family: "산돌고딕 Neo"; font-weight: 800; src: local("AppleSDGothicNeo-ExtraBold"), local("AppleSDGothicNeoEB00"); }
+@font-face { font-family: "산돌고딕 Neo"; font-weight: 900; src: local("AppleSDGothicNeo-Heavy"), local("AppleSDGothicNeoH00"); }
 
 
 
@@ -47,14 +53,24 @@
 
 
 
-@font-face { font-family: "Apple SD 산돌고딕 Neo"; font-weight: 100 349; src: local("AppleSDGothicNeoL00"), local("AppleSDGothicNeo-Light"); }
-@font-face { font-family: "Apple SD 산돌고딕 Neo"; font-weight: 350 549; src: local("AppleSDGothicNeoM00"), local("AppleSDGothicNeo-Medium"); }
-@font-face { font-family: "Apple SD 산돌고딕 Neo"; font-weight: 550 749; src: local("AppleSDGothicNeoB00"), local("AppleSDGothicNeo-Bold"); }
-@font-face { font-family: "Apple SD 산돌고딕 Neo"; font-weight: 750 1000; src: local("AppleSDGothicNeoEB00"), local("AppleSDGothicNeo-ExtraBold"); }
-@font-face { font-family: "Apple SD Gothic Neo"; font-weight: 100 349; src: local("AppleSDGothicNeoL00"), local("AppleSDGothicNeo-Light"); }
-@font-face { font-family: "Apple SD Gothic Neo"; font-weight: 350 549; src: local("AppleSDGothicNeoM00"), local("AppleSDGothicNeo-Medium"); }
-@font-face { font-family: "Apple SD Gothic Neo"; font-weight: 550 749; src: local("AppleSDGothicNeoB00"), local("AppleSDGothicNeo-Bold"); }
-@font-face { font-family: "Apple SD Gothic Neo"; font-weight: 750 1000; src: local("AppleSDGothicNeoEB00"), local("AppleSDGothicNeo-ExtraBold"); }
+@font-face { font-family: "Apple SD 산돌고딕 Neo"; font-weight: 100; src: local("AppleSDGothicNeo-Thin"), local("AppleSDGothicNeoT00"); }
+@font-face { font-family: "Apple SD 산돌고딕 Neo"; font-weight: 200; src: local("AppleSDGothicNeo-UltraLight"), local("AppleSDGothicNeoUL00"); }
+@font-face { font-family: "Apple SD 산돌고딕 Neo"; font-weight: 300; src: local("AppleSDGothicNeo-Light"), local("AppleSDGothicNeoL00"); }
+@font-face { font-family: "Apple SD 산돌고딕 Neo"; font-weight: 400; src: local("AppleSDGothicNeo-Regular"), local("AppleSDGothicNeoR00"); }
+@font-face { font-family: "Apple SD 산돌고딕 Neo"; font-weight: 500; src: local("AppleSDGothicNeo-Medium"), local("AppleSDGothicNeoM00"); }
+@font-face { font-family: "Apple SD 산돌고딕 Neo"; font-weight: 600; src: local("AppleSDGothicNeo-SemiBold"), local("AppleSDGothicNeoSB00"); }
+@font-face { font-family: "Apple SD 산돌고딕 Neo"; font-weight: 700; src: local("AppleSDGothicNeo-Bold"), local("AppleSDGothicNeoB00"); }
+@font-face { font-family: "Apple SD 산돌고딕 Neo"; font-weight: 800; src: local("AppleSDGothicNeo-ExtraBold"), local("AppleSDGothicNeoEB00"); }
+@font-face { font-family: "Apple SD 산돌고딕 Neo"; font-weight: 900; src: local("AppleSDGothicNeo-Heavy"), local("AppleSDGothicNeoH00"); }
+@font-face { font-family: "Apple SD Gothic Neo"; font-weight: 100; src: local("AppleSDGothicNeo-Thin"), local("AppleSDGothicNeoT00"); }
+@font-face { font-family: "Apple SD Gothic Neo"; font-weight: 200; src: local("AppleSDGothicNeo-UltraLight"), local("AppleSDGothicNeoUL00"); }
+@font-face { font-family: "Apple SD Gothic Neo"; font-weight: 300; src: local("AppleSDGothicNeo-Light"), local("AppleSDGothicNeoL00"); }
+@font-face { font-family: "Apple SD Gothic Neo"; font-weight: 400; src: local("AppleSDGothicNeo-Regular"), local("AppleSDGothicNeoR00"); }
+@font-face { font-family: "Apple SD Gothic Neo"; font-weight: 500; src: local("AppleSDGothicNeo-Medium"), local("AppleSDGothicNeoM00"); }
+@font-face { font-family: "Apple SD Gothic Neo"; font-weight: 600; src: local("AppleSDGothicNeo-SemiBold"), local("AppleSDGothicNeoSB00"); }
+@font-face { font-family: "Apple SD Gothic Neo"; font-weight: 700; src: local("AppleSDGothicNeo-Bold"), local("AppleSDGothicNeoB00"); }
+@font-face { font-family: "Apple SD Gothic Neo"; font-weight: 800; src: local("AppleSDGothicNeo-ExtraBold"), local("AppleSDGothicNeoEB00"); }
+@font-face { font-family: "Apple SD Gothic Neo"; font-weight: 900; src: local("AppleSDGothicNeo-Heavy"), local("AppleSDGothicNeoH00"); }
 @font-face { font-family: "AppleSDGothicNeo"; font-weight: 100 349; src: local("AppleSDGothicNeoL00"), local("AppleSDGothicNeo-Light"); }
 @font-face { font-family: "AppleSDGothicNeo"; font-weight: 350 549; src: local("AppleSDGothicNeoM00"), local("AppleSDGothicNeo-Medium"); }
 @font-face { font-family: "AppleSDGothicNeo"; font-weight: 550 749; src: local("AppleSDGothicNeoB00"), local("AppleSDGothicNeo-Bold"); }
@@ -73,9 +89,9 @@
 
 
 @font-face { font-family: "함초롬바탕"; font-weight: 100 549; src: local("HCR Batang"), local("HCRBatang"), local("함초롬바탕"); }
-@font-face { font-family: "함초롬바탕"; font-weight: 550 1000; src: local("HCR Batang Bold"), local("HCRBatangBold"), local("함초롬바탕 Bold"); }
+@font-face { font-family: "함초롬바탕"; font-weight: 550 1000; src: local("HCR Batang Bold"), local("HCRBatang-Bold"), local("HCRBatangBold"), local("함초롬바탕 Bold"); }
 @font-face { font-family: "함초롬돋움"; font-weight: 100 549; src: local("HCR Dotum"), local("HCRDotum"), local("함초롬돋움"); }
-@font-face { font-family: "함초롬돋움"; font-weight: 550 1000; src: local("HCR Dotum Bold"), local("HCRDotumBold"), local("함초롬돋움 Bold"); }
+@font-face { font-family: "함초롬돋움"; font-weight: 550 1000; src: local("HCR Dotum Bold"), local("HCRDotum-Bold"), local("HCRDotumBold"), local("함초롬돋움 Bold"); }
 
 :root {
   --ui: "MG Sans", "MG Sans Win", -apple-system, "Segoe UI Variable Text", "Malgun Gothic", system-ui, sans-serif;

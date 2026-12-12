@@ -971,8 +971,11 @@
           const size = r.i32(), attr = r.u32();
           r.skip(2);
           const color = r.u32(), ulColor = r.u32(), shade = r.u32();
+          // 뒤에 그림자 색(4), 테두리 참조(2), 취소선 색(4)이 추가된 HWP 5 글자 모양.
+          let strikeColor = null;
+          if (r.left() >= 10) { r.skip(6); strikeColor = colorRef(r.u32()); }
           doc.charShapes.push({ hwpFaces: faces, size: size || 1000, color: colorRef(color) || "#000000", shade: colorRef(shade), bold: !!(attr & 2), italic: !!(attr & 1),
-            underline: ((attr >> 2) & 3) === 1 || ((attr >> 2) & 3) === 3, underlineColor: colorRef(ulColor), strike: ((attr >> 18) & 7) !== 0, sup: !!(attr & (1 << 15)), sub: !!(attr & (1 << 16)),
+            underline: ((attr >> 2) & 3) === 1 || ((attr >> 2) & 3) === 3, underlineColor: colorRef(ulColor), strike: ((attr >> 18) & 7) !== 0, strikeColor, sup: !!(attr & (1 << 15)), sub: !!(attr & (1 << 16)),
             useFontSpace: !!(attr & (1 << 25)), useKerning: !!(attr & (1 << 30)),
             ratio: Object.fromEntries(FONT_LANGS.map(([, key], k) => [key, ratios[k] || 100])),
             spacing: Object.fromEntries(FONT_LANGS.map(([, key], k) => [key, spacings[k]])),

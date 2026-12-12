@@ -13,8 +13,8 @@
   const measurement = document.createElement("canvas").getContext("2d");
   const fontDeclarations = css => (String(css || "").match(/(?:^|;)\s*(?:font(?:-(?:family|size|weight|style|stretch|kerning))?|--hwp-font-space)\s*:[^;]*/g) || []).join(";").replace(/\s*;\s*/g, ";").trim();
   const inkBoundary = '[style*="font" i],font[face],b,strong,h1,h2,h3,h4,h5,h6,[data-hwp-ink]';
-  // 2.6.30: KoPub·KoPubWorld 바탕체·돋움체의 Light·Medium 모두(굵기별 글꼴을 따로 쓰게 되어 진하게를 한글처럼 외곽선으로 그린다)
-  const namedBatang = /^KoPub(?:World)?\s*(?:바탕체|돋움체|Batang|Dotum)[\s-]*(Light|Medium)$/i;
+  // 2.6.30: KoPub·KoPubWorld 바탕체·돋움체의 Light·Medium·Bold 모두(굵기별 글꼴을 따로 쓰게 되어 진하게를 한글처럼 외곽선으로 그린다)
+  const namedBatang = /^KoPub(?:World)?\s*(?:바탕체|돋움체|Batang|Dotum)[\s-]*(Light|Medium|Bold)$/i;
 
   function fitNamedBold(root) {
     // Hancom draws an outline on this named face. Switching to the Bold font
@@ -27,7 +27,10 @@
       const family = (declaredFamily && !/^(?:inherit|var\()/i.test(declaredFamily) ? declaredFamily : getComputedStyle(el).fontFamily).split(",")[0].trim().replace(/^["']|["']$/g, "");
       const weight = namedBatang.test(family) && (/^(?:\d+|bold|normal)$/.test(css.fontWeight) ? css.fontWeight : getComputedStyle(el).fontWeight);
       let outline = false;
-      if (weight === "bold" || Number(weight) >= 600) {
+      // Bold 자체를 고른 글과 그 위에 다시 진하게를 준 글을 구분한다.
+      const origin = /Bold$/i.test(family) && el.closest('[style*="font-weight" i],b,strong,h1,h2,h3,h4,h5,h6');
+      const namedBold = origin && origin.dataset.fontFace === family && origin.style.fontWeight === "700";
+      if (!namedBold && (weight === "bold" || Number(weight) >= 600)) {
         if (!available.has(family)) {
           // A failed local() face can coexist with a usable imported face under the same name.
           loadedFamilies ??= new Set([...document.fonts].filter(face => face.status === "loaded")
@@ -203,6 +206,7 @@
   new MutationObserver((records) => {
     for (const rec of records) {
       if (rec.type === "attributes") {
+        if (rec.attributeName === "data-font-face") { later(); return; }
         const oldStyle = document.createElement("span").style;
         oldStyle.cssText = rec.oldValue || "";
         if (fontDeclarations(rec.oldValue) !== fontDeclarations(rec.target.getAttribute("style")) || oldStyle.textDecoration !== rec.target.style.textDecoration || oldStyle.textDecorationLine !== rec.target.style.textDecorationLine) { later(); return; }
@@ -210,7 +214,7 @@
       const candidates = inkBoundary + ',span.hwp-cond,.hwp-word';
       for (const n of rec.addedNodes) if (n.nodeType === 1 && (n.matches(candidates) || n.querySelector(candidates))) { later(); return; }
     }
-  }).observe(editor, { childList: true, subtree: true, attributes: true, attributeFilter: ["style"], attributeOldValue: true });
+  }).observe(editor, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "data-font-face"], attributeOldValue: true });
 
   window.MGHwpFit = { fit, clearDecorations, removeDecoration };
 })();

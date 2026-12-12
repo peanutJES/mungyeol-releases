@@ -76,6 +76,8 @@
     const computed = getComputedStyle(note ? source.parentElement : source);
     const original = source.style;
     for (const attribute of [...clone.attributes]) if (!["rowspan", "colspan", "href", "src", "alt"].includes(attribute.name)) clone.removeAttribute(attribute.name);
+    if (source.dataset.fontFace) clone.dataset.fontFace = source.dataset.fontFace;
+    if (source.dataset.hwpChar && window.MGHwpChar?.read(source.dataset.hwpChar)) clone.dataset.hwpChar = source.dataset.hwpChar;
     if (source.matches(memoAnchor)) {
       clone.classList.add("doc-style-comment-anchor");
       clone.dataset.commentId = source.dataset.commentId;
@@ -151,6 +153,7 @@
       const wrapper = cell ? document.createElement("p") : clone.cloneNode(false);
       if (cell) {
         for (const property of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "color", "letterSpacing", "textDecoration", "fontStretch", "textAlign"]) wrapper.style[property] = clone.style[property];
+        if (clone.dataset.fontFace) wrapper.dataset.fontFace = clone.dataset.fontFace;
         wrapper.style.margin = "0pt";
       }
       wrapper.append(fragment); output.append(wrapper);

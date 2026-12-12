@@ -867,6 +867,10 @@
     let changed = false;
     const weight = variant ? String(variant.weight) : "";
     const apply = element => {
+      if (element.hasAttribute("data-hwp-char")) {
+        delete element.dataset.hwpChar;
+        changed = true;
+      }
       if (element.style.fontFamily !== family) {
         element.style.fontFamily = family;
         changed = true;
@@ -887,9 +891,9 @@
       if (!inEditor(cell)) continue;
       apply(cell);
       // Imported paragraphs and runs can override the cell. Keep their other character properties.
-      for (const node of cell.querySelectorAll('[style], font[face], code, pre, [data-font-face], b, strong')) {
-        if (node.closest('[contenteditable="false"]')) continue;
-        if (!node.style.fontFamily && !node.matches("font[face], code, pre, [data-font-face]") &&
+      for (const node of cell.querySelectorAll('[style], font[face], code, pre, [data-font-face], [data-hwp-char], b, strong')) {
+        if (node.closest('.locked,[contenteditable="false"],.inline-note,.mg-chart')) continue;
+        if (!node.style.fontFamily && !node.matches("font[face], code, pre, [data-font-face], [data-hwp-char]") &&
             !(weight && (node.style.fontWeight || node.matches("b,strong")))) continue;
         apply(node);
         if (node.hasAttribute("face")) {
