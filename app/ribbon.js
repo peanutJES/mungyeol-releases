@@ -1651,6 +1651,11 @@
     MG.reflectMark();
     $("fb-style").value = "body";
     $("fb-lh").value = "170";
+    // innerHTML로 복사한 선택 목록에는 열린 문서의 선택값이 복사되지 않는다.
+    $("fb-font").value = $("font-family").value;
+    $("fb-size").value = $("font-size").value || MG.doc.settings.baseSize;
+    fmt.querySelector('[data-fb="bold"]').setAttribute("aria-pressed", document.querySelector('[data-action="bold"]')?.getAttribute("aria-pressed") === "true");
+    window.MGFontPicker?.refresh();
   }
   const color = { text: "#d70015" };
   const fbRun = {

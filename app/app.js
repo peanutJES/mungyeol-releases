@@ -968,6 +968,9 @@
     reflectFontFamily(getComputedStyle(editor).fontFamily);
     resetAIThread();
     const fontsReady = window.MGFonts?.documentLoaded();
+    const baseBold = doc.settings.fontWeight >= 600 && !/KoPub.*[ -]Bold/i.test(doc.settings.font);
+    for (const id of ["font-size", "fb-size"]) if ($(id)) $(id).value = doc.settings.baseSize;
+    for (const btn of document.querySelectorAll('[data-action="bold"],[data-fb="bold"]')) btn.setAttribute("aria-pressed", baseBold);
     resetHistory();
     const { turn, settings: initial } = doc;
     const { font, fontWeight } = initial;
@@ -4602,7 +4605,7 @@
     if (cur) sel.value = cur;
     const fb = document.getElementById("fb-font");
     if (fb) {
-      const value = fb.value || cur;
+      const value = cur || fb.value;
       fb.innerHTML = sel.innerHTML;
       if (value && ![...fb.options].some((option) => option.value === value)) {
         const option = new Option(labelOf(value), value);
