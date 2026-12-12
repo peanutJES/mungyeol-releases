@@ -1,5 +1,5 @@
 // 자동 저장(한글처럼): 고친 문서를 몇 분마다, 그리고 손을 멈춘 뒤 30초에 되살리기용 사본으로 따로 저장한다.
-// 원본 파일은 건드리지 않는다. 저장하면 사본을 지우고, 문결이 갑자기 꺼진 뒤 다시 켜면 되살릴지 묻는다.
+// 설정에 따라 원본에도 저장한다. 저장하면 사본을 지우고, 문결이 갑자기 꺼진 뒤 다시 켜면 되살릴지 묻는다.
 (() => {
   "use strict";
   const MG = window.MG;
@@ -8,28 +8,41 @@
   if (!bridge) return;
   const id = (crypto.randomUUID?.() || `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`).replace(/[^\w-]/g, "");
   const IDLE_MS = 30 * 1000;
-  let lastHTML = "";
+  let lastHTML = "", lastMeta = "";
   let idleTimer = 0, tick = 0, has = false;
 
   const minutes = () => { try { const p = JSON.parse(localStorage.getItem("mg.prefs") || "{}"); return p.autosave === undefined ? 5 : Number(p.autosave) || 0; } catch { return 5; } };
   async function write(reason) {
     if (!minutes() || !MG.doc.dirty || MG.doc.password) return;
+    const { turn, title, path, sourcePath, chartCopyReason, settings } = MG.doc;
     const html = MG.docHTML();
-    if (html === lastHTML) return;
-    lastHTML = html;
-    const r = await bridge.write({ id, title: MG.doc.title, path: MG.doc.path || null, sourcePath: MG.doc.sourcePath || null, chartCopyReason: MG.doc.chartCopyReason || null, html, settings: MG.doc.settings, reason }).catch(() => null);
+    const meta = JSON.stringify([turn, title, path, sourcePath, chartCopyReason, settings]);
+    if (html === lastHTML && meta === lastMeta) return;
+    const r = await bridge.write({ id, title, path: path || null, sourcePath: sourcePath || null, chartCopyReason: chartCopyReason || null, html, settings, reason }).catch(() => null);
     if (r?.ok) has = true;
+    // 사본을 기다리는 동안 문서를 바꾸거나, 저장 경로를 바꾸거나, 암호를 걸었을 수 있다.
+    if (turn !== MG.doc.turn || path !== MG.doc.path || !MG.doc.dirty || MG.doc.password || !minutes()) return;
     // 원본에도 저장(설정에서 끌 수 있음): 한 번 저장했거나 연 .hwpx·.mgy 문서만, 저장 창 없이
-    const toOriginal = original() && MG.doc.path && /\.(hwpx|mgy)$/i.test(MG.doc.path) && !MG.doc.settings.readOnly && !MG.doc.chartCopyReason && !document.getElementById("sheet")?.open;
+    const toOriginal = reason !== "recovered" && original() && /\.(hwpx|mgy)$/i.test(path || "") && !MG.doc.settings.readOnly && !MG.doc.chartCopyReason;
     if (toOriginal) {
+      if (MG.saving || document.getElementById("sheet")?.open) return;
       MG.ui.quietSave = true;
-      try { await MG.saveDoc(); flash(/\.hwpx$/i.test(MG.doc.path) ? "한글 문서(HWPX)로 자동 저장했어요" : "문결 문서로 자동 저장했어요"); }
-      catch { if (r?.ok) flash("자동 저장 사본을 보관했어요(원본 저장은 실패)"); }
-      finally { MG.ui.quietSave = false; }
-    } else if (r?.ok) flash(MG.doc.path ? "자동 저장 사본을 보관했어요" : "자동 저장 사본을 보관했어요 · 한 번 저장하면 원본에도 자동 저장돼요");
+      try {
+        const saved = await MG.saveDoc();
+        if (turn !== MG.doc.turn) return;
+        if (saved) flash(/\.hwpx$/i.test(MG.doc.path) ? "한글 문서(HWPX)로 자동 저장했어요" : "문결 문서로 자동 저장했어요");
+        else if (r?.ok) flash("자동 저장 사본을 보관했어요");
+      } catch {
+        if (turn === MG.doc.turn && r?.ok) flash("자동 저장 사본을 보관했어요(원본 저장은 실패)");
+      } finally { MG.ui.quietSave = false; }
+    } else if (r?.ok) {
+      // 사본 쓰기에 실패하면 같은 내용이라도 다음 주기에 다시 시도한다.
+      lastHTML = html; lastMeta = meta;
+      flash(path ? "자동 저장 사본을 보관했어요" : "자동 저장 사본을 보관했어요 · 한 번 저장하면 원본에도 자동 저장돼요");
+    }
   }
   const original = () => { try { return JSON.parse(localStorage.getItem("mg.prefs") || "{}").autosaveOriginal !== false; } catch { return true; } };
-  async function clear() { if (!has) return; has = false; lastHTML = ""; await bridge.clear(id).catch(() => {}); }
+  async function clear() { if (!has) return; has = false; lastHTML = lastMeta = ""; await bridge.clear(id).catch(() => {}); }
   // 상태 막대에 잠깐 '자동 저장됨'
   function flash(label = "자동 저장") {
     const el = document.getElementById("sb-autosave") || (() => {
@@ -84,7 +97,7 @@
     if (!r?.ok) { MG.toast("사본을 읽지 못했어요.", "warn"); return; }
     MG.loadDocument({ title: r.title || "되살린 문서", html: MG.sanitize(r.html || ""), settings: r.settings, path: r.path, sourcePath: r.sourcePath, chartCopyReason: r.chartCopyReason });
     MG.doc.dirty = true; host.setDirty(true); MG.changed?.();
-    lastHTML = ""; has = false;
+    lastHTML = lastMeta = ""; has = false;
     MG.toast(`‘${r.title || "문서"}’를 되살렸어요. 확인한 뒤 저장해 주세요.`);
     write("recovered");
   }

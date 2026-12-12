@@ -20,8 +20,9 @@
     const n = cells[0].length;
     return n >= 2 && cells.every((c) => c.length === n) ? cells : null;
   }
+  const normalizeText = raw => String(raw || "").replace(/\r\n?/g, "\n").replace(/ /g, " ").replace(/[​﻿]/g, "");
   const cleanText = (raw) => {
-    let text = String(raw || "").replace(/\r\n?/g, "\n").replace(/ /g, " ").replace(/[​﻿]/g, "");
+    let text = normalizeText(raw);
     if (text.endsWith("\n") && text.indexOf("\n") === text.length - 1) text = text.slice(0, -1);
     return text;
   };
@@ -45,7 +46,7 @@
   // - 코드 칸(pre)·줄 안 바꿈(nowrap) 글은 줄을 바꾸지 않아 쪽 밖으로 나갔다 → 줄을 바꾸는 문단으로
   // - 문단 하나를 글이 있는 문단 가운데에 붙이면 문단이 둘로 갈렸다 → 글자 모양만 지닌 채 그 자리에 넣는다
   const BLOCK = /^(P|DIV|H[1-6]|BLOCKQUOTE|LI|UL|OL|TABLE|THEAD|TBODY|TR|TD|TH|PRE|HR|FIGURE)$/;
-  const CHAR_PROPS = ["font-family", "font-size", "font-style", "font-weight", "font-stretch", "font-kerning", "color", "letter-spacing", "word-spacing", "text-decoration", "text-decoration-line", "text-decoration-color", "--hwp-font-space"];
+  const CHAR_PROPS = ["font-family", "font-size", "font-style", "font-weight", "font-stretch", "font-kerning", "color", "letter-spacing", "word-spacing", "text-decoration", "text-decoration-line", "text-decoration-color", "text-emphasis-style", "text-emphasis-position", "--hwp-font-space"];
   const blank = (n) => n.nodeType === 3 && !/\S/.test(n.data);
   const contentful = (el) => /\S/.test(el.textContent) || !!el.querySelector?.("img,table,figure,hr,.mg-eq,.inline-shape,.inline-chart");
   function keepsSpaces(node, root) {
@@ -59,13 +60,17 @@
     }
     return false;
   }
-  function preparePaste(raw, { inline = false, destFamily = "", dest = null } = {}) {
+  function pasteTemplate(raw) {
     let html = String(raw || "");
     const s = html.indexOf("<!--StartFragment-->"), e = html.lastIndexOf("<!--EndFragment-->");
     if (s >= 0 && e > s) html = html.slice(s + 20, e);
     html = html.replace(/<br\b[^>]*Apple-interchange-newline[^>]*>/gi, "").replace(/<!--[\s\S]*?-->/g, "");
     const tpl = document.createElement("template");
     tpl.innerHTML = MG.sanitize(html);
+    return tpl;
+  }
+  function preparePaste(raw, { inline = false, destFamily = "", dest = null, safe = null } = {}) {
+    const tpl = safe ? safe.cloneNode(true) : pasteTemplate(raw);
     const root = tpl.content;
     // 빈칸·줄 바꿈: 빈칸을 그대로 보이던 글(pre·pre-wrap)의 줄 바꿈은 줄 바꿈(<br>)으로, 나머지는 한 칸으로
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -102,9 +107,9 @@
       if (el.style.getPropertyValue("text-wrap-mode") === "nowrap") el.style.removeProperty("text-wrap-mode");
     }
     // 끝에 붙은 빈 문단·줄 바꿈은 뺀다(붙인 뒤 빈 줄이 생겼다)
-    for (let last = root.lastChild; last && (blank(last) || (last.nodeType === 1 && BLOCK.test(last.tagName) && !contentful(last)) || last.nodeName === "BR"); last = root.lastChild) last.remove();
+    for (let last = root.lastChild; last && (blank(last) || (last.nodeType === 1 && last.tagName !== "TABLE" && BLOCK.test(last.tagName) && !contentful(last)) || last.nodeName === "BR"); last = root.lastChild) last.remove();
     const lastBlock = root.lastElementChild;
-    if (lastBlock && BLOCK.test(lastBlock.tagName) && contentful(lastBlock)) {
+    if (lastBlock && BLOCK.test(lastBlock.tagName) && contentful(lastBlock) && !lastBlock.matches("table") && !lastBlock.querySelector("table")) {
       let tail = lastBlock;
       while (tail.lastElementChild && BLOCK.test(tail.lastElementChild.tagName)) tail = tail.lastElementChild;
       while (tail.lastChild && (blank(tail.lastChild) || tail.lastChild.nodeName === "BR")) tail.lastChild.remove();
@@ -190,7 +195,7 @@
     if (block?.querySelector("span.hwp-word[style]")) fixSpaceBoxes(block);
   });
   function insertRich(clip, opts) {
-    if (clip.html) MG.insertHTML(preparePaste(clip.html, opts));
+    if (clip.html) MG.insertHTML(preparePaste(clip.html, { ...opts, safe: clip.safe }));
     else if (clip.text) insertMatched(cleanText(clip.text));
   }
   // 붙일 자리 앞뒤에 표지를 두고 넣은 뒤, 그 사이를 붙인 범위로 돌려준다
@@ -199,6 +204,33 @@
   function marker() { const m = document.createElement("span"); m.className = "mg-temp mg-pmark"; m.contentEditable = "false"; m.textContent = MARK; return m; }
   function placeCaretAfter(node) { const r = document.createRange(); r.setStartAfter(node); r.collapse(true); MG.selectRange(r); }
   const cellAt = node => (node?.nodeType === 1 ? node : node?.parentElement)?.closest("td,th");
+  // 스프레드시트에서 셀 안의 줄바꿈·탭은 큰따옴표로 감싸고 큰따옴표 자체는 두 번 적는다.
+  function cellRows(text, selectedCount) {
+    const rows = [[]];
+    let value = "", quoted = false, closed = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (quoted) {
+        if (ch !== '"') value += ch;
+        else if (text[i + 1] === '"') { value += '"'; i++; }
+        else { quoted = false; closed = true; }
+      } else if (ch === "\t" || ch === "\n") {
+        rows.at(-1).push(value);
+        if (ch === "\n") rows.push([]);
+        value = ""; closed = false;
+      } else if (closed) return null;
+      else if (ch === '"' && !value) quoted = true;
+      else value += ch;
+    }
+    if (quoted) return null;
+    rows.at(-1).push(value);
+    // 한 열을 복사한 경우 마지막 개행은 빈 셀일 수 있다.
+    if (text.endsWith("\n") && !(rows[0].length === 1 && rows.length === selectedCount)) rows.pop();
+    return rows.every(row => row.length === rows[0].length) ? rows : null;
+  }
+  function setPlainCell(cell, value) {
+    cell.innerHTML = esc(value).replace(/\n/g, "<br>") || "<br>";
+  }
   // 붙이는 표는 먼저 전부 대조한다. 중간에 표 끝이나 다른 모양의 병합 칸을 만나도 일부만 바꾸지 않는다.
   function pasteCells(clip, mode) {
     const range = MG.activeRange() || MG.ui.lastRange;
@@ -207,32 +239,50 @@
     const block = window.MGClipboard?.activeCells(range);
     const end = cellAt(range.endContainer);
     const warn = message => { MG.toast(message, "warn"); return true; };
-    if (end && start !== end && start.closest("table") === end.closest("table")) {
+    if (MG.doc.settings.readOnly || start.closest(".locked,[contenteditable=false]")) return warn("보호된 칸에는 붙일 수 없어요.");
+    if (start !== end) {
       return warn("여러 칸에 붙이려면 칸을 드래그하거나 F5로 골라 주세요.");
     }
-    const text = cleanText(clip.text);
+    const text = normalizeText(clip.text);
     const rich = mode === "rich" && clip.html;
-    const hasTable = rich && /<table\b/i.test(clip.html);
+    const hasTable = clip.safe?.content.querySelector("table");
     if (!block && !hasTable && !text.includes("\t")) return false;
     // preparePaste에서 클립보드 HTML의 실행 코드와 외부 리소스를 거른 뒤에만 칸을 추출한다.
     const root = document.createElement("div");
-    if (rich) root.innerHTML = preparePaste(clip.html, { inline: true, destFamily: getComputedStyle(start).fontFamily });
+    if (rich || hasTable) root.innerHTML = preparePaste(clip.html, { inline: true, destFamily: getComputedStyle(start).fontFamily, safe: clip.safe });
     let source = root.querySelector("table");
     if (source) {
       const rest = root.cloneNode(true);
       rest.querySelector("table").remove();
       if (contentful(rest)) return block ? warn("표와 본문을 따로 복사해 주세요.") : false;
+      if (!rich) {
+        // 서식 맞춤도 표의 행·열 정보는 유지한다. 줄바꿈만으로는 여러 문단과 여러 행을 구분할 수 없다.
+        for (const row of source.rows) for (const cell of row.cells) {
+          setPlainCell(cell, window.MGClipboard.toPlainText(cell));
+          cell.removeAttribute("style");
+        }
+      }
     } else if (text.includes("\t") || (block?.cells.length > 1 && text.includes("\n") && !rich)) {
-      const rows = text.replace(/\n$/, "").split("\n").map(line => line.split("\t"));
-      if ((rows[0].length > 1 || rows.length === block?.cells.length) && rows.every(row => row.length === rows[0].length)) {
+      const rows = cellRows(text, block?.cells.length);
+      if (!rows) return warn("표의 줄마다 칸 수나 따옴표가 맞지 않아 붙이지 않았어요.");
+      if (rows[0].length > 1 || rows.length > 1) {
         source = document.createElement("table");
         for (const row of rows) {
           const tr = source.insertRow();
-          for (const value of row) tr.insertCell().textContent = value;
+          for (const value of row) setPlainCell(tr.insertCell(), value);
         }
       }
     }
     if (!source && !block) return false; // 글자 선택·커서 자리는 아래의 일반 붙이기 경로로
+    if (!range.collapsed && source) {
+      if (source.rows.length !== 1 || source.rows[0].cells.length !== 1) return warn("글자만 선택했어요. 여러 칸을 붙이려면 셀 블록을 고르거나 커서를 한 칸에 놓아 주세요.");
+      const from = source.rows[0].cells[0];
+      if (!contentful(from)) return warn("선택한 글자에 붙일 내용이 없어요.");
+      clip.html = rich ? from.innerHTML : "";
+      clip.safe = null;
+      clip.text = window.MGClipboard.toPlainText(from);
+      return false; // 글자만 선택한 경우에는 칸 전체를 비우지 않는다.
+    }
     if (window.MGReview?.trk?.on) return warn("변경 추적 중에는 칸 안에서 글자를 선택해 붙여 주세요.");
     const selected = block && new Set(block.cells);
     const writes = new Map();
@@ -241,7 +291,7 @@
       if (!source && !contentful(content)) {
         if (!text) return warn("클립보드에 붙일 내용이 없어요.");
         content = document.createElement("div");
-        content.innerHTML = esc(text).replace(/\n/g, "<br>");
+        setPlainCell(content, cleanText(text));
       }
       for (const c of selected || [start]) writes.set(c, content);
     } else {
@@ -272,9 +322,10 @@
       if (!writes.size || (selected?.size > 1 && selected.size !== writes.size)) return mismatch();
     }
     const cells = [...writes.keys()];
-    if (MG.doc.settings.readOnly || cells.some(c => c.closest(".locked,[contenteditable=false]"))) return warn("보호된 칸에는 붙일 수 없어요.");
+    const protectedCells = () => MG.doc.settings.readOnly || cells.some(c => c.closest(".locked,[contenteditable=false]") || c.querySelector(".locked"));
+    if (protectedCells()) return warn("보호된 칸이나 개체에는 붙일 수 없어요.");
     const apply = () => {
-      if (!cells.every(c => editor.contains(c))) return;
+      if (!cells.every(c => editor.contains(c)) || protectedCells()) return;
       for (const [cell, from] of writes) {
         window.MGTableKeys.emptyCell(cell);
         if (!from.textContent && !from.querySelector("img,table,figure,hr,.mg-eq,br")) continue;
@@ -307,8 +358,15 @@
     return true;
   }
   function doPaste(clip, mode, { replace = null } = {}) {
+    if (MG.doc.settings.readOnly) { MG.toast("읽기 전용 문서예요.", "warn"); return null; }
+    // 붙일 내용을 확인하기 전에는 선택한 글을 지우지 않는다.
+    if (clip.html && !clip.safe && (mode === "rich" || /<table\b/i.test(clip.html))) {
+      let safe;
+      try { safe = pasteTemplate(clip.html); } catch { /* 읽을 수 없는 HTML은 일반 텍스트로 */ }
+      clip = safe && contentful(safe.content) ? { ...clip, safe } : { ...clip, html: "" };
+    }
     if (mode === "match" && !cleanText(clip.text)) { MG.toast("클립보드에 붙일 글이 없어요.", "warn"); return null; }
-    if (mode === "rich" && !clip.html && !clip.text) { MG.toast("클립보드에 붙일 것이 없어요.", "warn"); return null; }
+    if (mode === "rich" && !clip.html && !cleanText(clip.text)) { MG.toast("클립보드에 붙일 것이 없어요.", "warn"); return null; }
     if (!replace && pasteCells(clip, mode)) return null;
     if (window.MGNotes?.guardMutation(() => doPaste(clip, mode, { replace }), { range: replace || MG.activeRange() || MG.ui.lastRange })) return null;
     MG.record();
@@ -316,12 +374,20 @@
     else {
       const r0 = MG.activeRange() || MG.restoreRange();
       if (!r0 || !editor.contains(r0.commonAncestorContainer)) { editor.focus(); }
-      if (MG.activeRange() && !MG.activeRange().collapsed) document.execCommand("delete");
+      const selected = MG.activeRange();
+      if (selected && !selected.collapsed) {
+        // 같은 글 마디 안에서 빈칸 사이의 한 낱말을 바꿀 때 Chromium이 양옆 공백까지 NBSP로 바꾸지 않게 한다.
+        if (cellAt(selected.startContainer) && selected.startContainer.nodeType === 3 &&
+            selected.startContainer === selected.endContainer && !window.MGReview?.trk?.on) selected.deleteContents();
+        else document.execCommand("delete");
+      }
     }
     const r = MG.activeRange();
     if (!r) return null;
     const start = marker();
     r.insertNode(start);
+    const tail = cellAt(start) ? start.nextSibling : null;
+    const trailingText = tail?.nodeType === 3 && tail.data.startsWith(" ") ? tail.data : null;
     // 커서가 문단 맨 앞 빈칸 상자 안이면 표지를 상자 밖으로(붙인 글이 상자에 들어가 줄을 바꾸지 않았다)
     const box = start.parentElement?.closest("span.hwp-word");
     if (box && /^pre/.test(box.style.whiteSpace) && editor.contains(box)) {
@@ -342,6 +408,9 @@
     const range = document.createRange();
     if (start.isConnected) range.setStartAfter(start); else range.setStart(editor, 0);
     if (end.isConnected) range.setEndBefore(end); else range.setEnd(editor, editor.childNodes.length);
+    // 표지 옆의 기존 공백을 브라우저가 줄바꿈 금지 공백으로 바꾼 경우에만 복구한다.
+    const following = end.nextSibling;
+    if (trailingText && following?.nodeType === 3 && following.data === "\u00a0" + trailingText.slice(1)) following.replaceData(0, 1, " ");
     start.remove();
     end.remove();
     // 그래도 상자 안에 글이 들어갔으면 밖으로 옮긴다
@@ -470,21 +539,50 @@
     try { doPaste(clip, mode); } finally { busyPaste = false; }
   }, true);
   async function pasteFromClipboard(mode) {
-    MG.restoreRange();
+    const range = MG.restoreRange();
+    const turn = MG.doc.turn;
+    const { startContainer, startOffset, endContainer, endOffset } = range;
+    const cells = window.MGClipboard.activeCells(range)?.cells || [];
+    const targets = cells.length ? cells : [MG.getBlock(startContainer)].filter(Boolean);
+    const before = targets.map(c => c.textContent);
+    // 클립보드 권한을 기다리는 동안 문서·선택·원문이 바뀌면 새 위치에 붙이지 않는다.
+    const current = () => {
+      const r = MG.activeRange() || MG.ui.lastRange;
+      const active = window.MGClipboard.activeCells(r)?.cells || [];
+      const ok = turn === MG.doc.turn && editor.contains(startContainer) && editor.contains(endContainer) &&
+        r?.startContainer === startContainer && r.startOffset === startOffset &&
+        r.endContainer === endContainer && r.endOffset === endOffset &&
+        active.length === cells.length && active.every((c, i) => c === cells[i]) &&
+        targets.every((c, i) => editor.contains(c) && c.textContent === before[i]);
+      if (!ok) MG.toast("붙일 자리가 바뀌었어요. 원하는 곳에서 다시 붙여 주세요.", "warn");
+      return ok;
+    };
     hideChip();
     try {
       const clip = { html: "", text: "" };
-      if (mode === "match") clip.text = await navigator.clipboard.readText();
+      if (mode === "match") {
+        clip.text = await navigator.clipboard.readText();
+        if (cellAt(startContainer) && /[\n\t]/.test(clip.text) && navigator.clipboard.read) {
+          try {
+            const [item] = await navigator.clipboard.read();
+            if (item?.types.includes("text/plain") && item.types.includes("text/html") &&
+                normalizeText(await (await item.getType("text/plain")).text()) === normalizeText(clip.text)) {
+              clip.html = await (await item.getType("text/html")).text();
+            }
+          } catch { /* 일반 글자만 허용한 환경 */ }
+        }
+      }
       else {
         for (const it of await navigator.clipboard.read()) {
           if (it.types.includes("text/html")) clip.html = await (await it.getType("text/html")).text();
           if (it.types.includes("text/plain")) clip.text = await (await it.getType("text/plain")).text();
           const img = it.types.find((t) => t.startsWith("image/"));
-          if (img && !clip.html && !clip.text) { const blob = await it.getType(img); MG.insertImage(new File([blob], "clipboard.png", { type: img })); return; }
+          if (img && !clip.html && !clip.text) { const blob = await it.getType(img); if (current()) MG.insertImage(new File([blob], "clipboard.png", { type: img })); return; }
         }
         if (!clip.text) clip.text = await navigator.clipboard.readText().catch(() => "");
       }
-      MG.restoreRange();
+      if (!current()) return;
+      MG.selectRange(range);
       busyPaste = true;
       try { doPaste(clip, mode); } finally { busyPaste = false; }
     } catch { MG.toast("붙이기는 Ctrl+V를 눌러 주세요.", "warn"); }

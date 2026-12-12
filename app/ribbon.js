@@ -536,6 +536,26 @@
     });
     sheetForm().querySelectorAll("[data-bm]").forEach((x) => (x.onclick = () => { const m = marks[Number(x.dataset.bm)]; MG.closeSheet().then(() => { m.scrollIntoView({ block: "center", behavior: "smooth" }); const r = document.createRange(); r.setStartAfter(m); r.collapse(true); MG.selectRange(r); flash(MG.getBlock(m)); }); }));
   }
+  function captionInfo(el) {
+    try { return JSON.parse(el?.dataset.hwpCaption || "{}") || {}; }
+    catch { return {}; }
+  }
+  function nextCaptionNumber(kind) {
+    // 중간 캡션을 지웠을 때 남은 마지막 번호와 겹치지 않게 한다. 표와 그림은 따로 센다.
+    const used = new Set();
+    let last = 0;
+    for (const p of editor.querySelectorAll(".caption,.doc-style-object-caption")) {
+      const num = captionInfo(p.querySelector("span[data-hwp-caption]"));
+      const match = /^(표|그림)\s*(\d+)/.exec(p.textContent.trimStart());
+      const number = match?.[1] === kind ? Number(match[2]) :
+        (kind === "표" ? num.kind === "TABLE" : ["FIGURE", "PICTURE"].includes(num.kind)) ? num.number : null;
+      if (!Number.isInteger(number) || number < 1 || number > 65535) continue;
+      used.add(number); last = Math.max(last, number);
+    }
+    if (last < 65535) return last + 1;
+    for (let n = 1; n <= 65535; n++) if (!used.has(n)) return n;
+    return last + 1;
+  }
   function captionAdd() {
     const target = selImg || currentTable();
     if (doc.settings.readOnly || target?.closest(".locked") || (target && !editor.contains(target))) return;
@@ -543,10 +563,18 @@
     const p = document.createElement("p");
     MG.styleParagraph(p, MG.STYLES.find(st => st.id === "caption"));
     if (!target) { p.textContent = "캡션"; MG.insertHTML(p.outerHTML); return; }
-    const n = [...editor.querySelectorAll(".caption")].filter(c => c.textContent.trimStart().startsWith(kind)).length + 1;
-    const block = target.tagName === "IMG" ? (target.closest("p,h1,h2,h3,h4,h5,h6,blockquote") || target) : target;
-    const existing = block.nextElementSibling;
-    if (existing?.matches(".doc-style-object-caption") && /"side":"BOTTOM"/.test(existing.dataset.hwpCaption || "")) {
+    const objectKind = kind === "그림" ? "pic" : "tbl";
+    let block = target.tagName === "IMG" ? (target.closest("p,h1,h2,h3,h4,h5,h6,blockquote") || target) : target;
+    // HWPX에서 연 표는 문단 서식이 있는 div 안에 있고, 캡션은 그 div 앞이나 뒤에 있다.
+    const wrapper = block.parentElement;
+    if (block.tagName === "TABLE" && wrapper !== editor && wrapper.matches("div") && wrapper.firstElementChild === block && wrapper.lastElementChild === block) block = wrapper;
+    const existing = [block.previousElementSibling, block.nextElementSibling].find((el, index) => {
+      if (!el?.matches(".doc-style-object-caption")) return false;
+      const info = captionInfo(el);
+      if (info.kind && info.kind !== objectKind) return false;
+      return index === 0 ? ["TOP", "LEFT"].includes(info.side) : !info.side || ["BOTTOM", "RIGHT"].includes(info.side);
+    });
+    if (existing) {
       if (selImg) selectImage(null);
       window.MGObjects?.clear();
       window.MGObjects?.clearCells();
@@ -558,7 +586,8 @@
     window.MGObjects?.clearCells();
     MG.record();
     p.classList.add("doc-style-object-caption");
-    p.dataset.hwpCaption = JSON.stringify({ kind: kind === "그림" ? "pic" : "tbl", side: "BOTTOM", index: 0 });
+    p.dataset.hwpCaption = JSON.stringify({ kind: objectKind, side: "BOTTOM", index: 0 });
+    const n = nextCaptionNumber(kind);
     const num = document.createElement("span");
     num.dataset.hwpCaption = JSON.stringify({ kind: kind === "그림" ? "PICTURE" : "TABLE", number: n, format: "DIGIT" });
     num.textContent = String(n);
@@ -763,6 +792,7 @@
         row.append(x);
       }
       if (op === "rowAbove") rows[at].before(row); else rows[at - 1].after(row);
+      window.MGFormula?.shiftReferences(table, grid, true, at);
       flash(row); focusCell(focus || row.cells[0]);
     } else if (op === "colLeft" || op === "colRight") {
       const at = op === "colLeft" ? pos.c : pos.c + pos.cs;
@@ -777,6 +807,7 @@
         row.insertBefore(x, rightOf(row, at));
         flash(x);
       }
+      window.MGFormula?.shiftReferences(table, grid, false, at);
     } else if (op === "rowDel" || op === "colDel") {
       const rowMode = op === "rowDel", count = rowMode ? rows.length : cols;
       const removed = deletionBands(table, positions, cell, rowMode);
@@ -806,7 +837,7 @@
       const next = Math.min(Math.min(...removed), count - removed.size - 1);
       const after = window.MGTableResize.gridOf(table);
       focusCell(after.grid[rowMode ? next : pos.r]?.[rowMode ? pos.c : next] || table.querySelector("td,th"));
-      if (table.querySelector("[data-formula]")) window.MGFormula?.recalcAll();
+      window.MGFormula?.shiftReferences(table, grid, rowMode, null, removed);
     } else if (op === "merge") {
       const cells = selectedCells(table);
       if (cells.length < 2) { MG.toast("합칠 칸을 두 개 이상 골라 주세요.", "warn"); return; }
@@ -814,6 +845,10 @@
       const r0 = Math.min(...ps.map(p => p.r)), r1 = Math.max(...ps.map(p => p.r + p.rs - 1));
       const c0 = Math.min(...ps.map(p => p.c)), c1 = Math.max(...ps.map(p => p.c + p.cs - 1));
       const keep = grid[r0][c0];
+      if (rows[r0].parentElement !== rows[r1].parentElement) {
+        MG.toast("머리행과 본문처럼 서로 다른 행 그룹을 가로질러 합칠 수 없어요.", "warn");
+        return;
+      }
       const picked = new Set(cells), ordered = new Set();
       for (let y = r0; y <= r1; y++) {
         for (let x = c0; x <= c1; x++) {
@@ -851,6 +886,7 @@
         for (const ref of new Set(grid.map(row => row[pos.c]))) {
           if (ref && ref !== cell) ref.colSpan++;
         }
+        window.MGFormula?.shiftReferences(table, grid, false, pos.c + 1);
         flash(x);
       } else {
         cell.colSpan = 1; cell.rowSpan = 1;
@@ -1471,7 +1507,7 @@
   async function clip(kind) {
     if (kind === "copy") {
       if (window.MGClipboard.copySelection()) MG.toast("복사했어요.");
-      else MG.toast("복사할 글을 선택해 주세요.", "warn");
+      else if (!window.MGClipboard.activeCells()) MG.toast("복사할 글을 선택해 주세요.", "warn");
       return;
     }
     const r = MG.restoreRange();

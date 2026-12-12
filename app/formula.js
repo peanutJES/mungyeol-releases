@@ -52,6 +52,7 @@
     while (i < s.length) {
       const ch = s[i];
       if (/\s/.test(ch)) { i++; continue; }
+      if (s.startsWith("#참조", i)) throw new FxError("#참조");
       // 식 안의 쉼표는 인수 구분이므로 숫자에는 쉼표를 넣지 않는다(1234처럼 쓴다)
       const num = /^(\d+(?:\.\d+)?|\.\d+)/.exec(s.slice(i));
       if (num) { out.push({ t: "num", v: Number(num[1]) }); i += num[1].length; continue; }
@@ -126,6 +127,42 @@
   }
 
   // ---------------------------------------------------------------- 계산
+  // 행·열을 편집해도 원래 참조한 칸을 따라간다. 범위 안에 새로 들어온 칸은
+  // 포함하고, 사라진 끝점은 남은 범위로 좁힌다. 문자열과 LEFT 등의 방향식은 유지한다.
+  function shiftReferences(table, before, rowAxis, inserted, removed = null) {
+    if (!table.querySelector("[data-formula]")) return;
+    const next = window.MGTableResize.gridOf(table);
+    const deleted = removed ? [...removed].sort((a, b) => a - b) : [];
+    const shift = n => removed ? n - deleted.filter(i => i < n).length : n + Number(n >= inserted);
+    const point = (col, row) => ({ c: colIndex(col), r: Number(row) - 1 });
+    const key = rowAxis ? "r" : "c";
+    const name = p => {
+      if (removed?.has(p[key])) {
+        // 병합 첫 줄이 없어졌어도 같은 셀이 아래 줄로 이동했을 수 있다.
+        const cell = next.positions.get(before[p.r]?.[p.c]);
+        return cell ? refName(cell.r, cell.c) : "#참조";
+      }
+      return rowAxis ? refName(shift(p.r), p.c) : refName(p.r, shift(p.c));
+    };
+    for (const cell of next.positions.keys()) {
+      const formula = cell.dataset.formula;
+      if (!formula) continue;
+      const moved = formula.replace(/["“”][^"“”]*["“”]|\b([A-Za-z]{1,3})(\d{1,4})\b(?:\s*:\s*([A-Za-z]{1,3})(\d{1,4})\b)?/g,
+        (token, col, row, col2, row2) => {
+          if (!col) return token;
+          const a = point(col, row);
+          if (!col2) return name(a);
+          const b = point(col2, row2), step = a[key] <= b[key] ? 1 : -1;
+          while (a[key] !== b[key] && removed?.has(a[key])) a[key] += step;
+          while (a[key] !== b[key] && removed?.has(b[key])) b[key] -= step;
+          const left = name(a), right = name(b);
+          return left === "#참조" || right === "#참조" ? "#참조" : left + ":" + right;
+        });
+      if (moved !== formula) cell.dataset.formula = moved;
+    }
+    recalcAll();
+  }
+
   function makeCalc(table) {
     const g = grid(table);
     const memo = new Map();
@@ -317,7 +354,13 @@
     setFormula(cell, t, { move: true });
   }, true);
 
+  const locked = el => !el || !editor.contains(el) || MG.doc.settings.readOnly || !!el.closest(".locked,[contenteditable=false]");
+  const protectedContent = cell => !!cell.querySelector("img,table,figure,hr,svg,canvas,.locked,.inline-note,.mg-eq,.mg-chart,.mg-shape,[data-bookmark],[data-field],[contenteditable=false]");
   function setFormula(cell, formula, { fmt = null, move = false, quiet = false } = {}) {
+    if (locked(cell) || protectedContent(cell)) {
+      if (!quiet) MG.toast("개체나 보호된 내용이 없는 편집 가능한 칸을 골라 주세요.", "warn");
+      return false;
+    }
     const f = String(formula).trim().replace(/^(?!=)/, "=");
     try { parse(f); } catch (err) { if (!quiet) MG.toast(`계산식을 읽을 수 없어요 — ${ERR_TEXT[err.code] || err.message}`, "warn"); return false; }
     MG.record();
@@ -396,6 +439,7 @@
     return cell && editor.contains(cell) ? cell : null;
   }
   function dialog(target = caretCell()) {
+    if (target && locked(target)) return;
     if (!target) { MG.toast("결과를 넣을 칸에 커서를 두세요.", "warn"); return; }
     const table = target.closest("table"), g = grid(table), p = posOf(g, target);
     const cols = Math.max(...g.map((r) => r.length));
@@ -504,6 +548,7 @@
     const got = blockCells();
     if (!got) { MG.toast("표 안에서 계산할 칸들을 끌어 고르세요.", "warn"); return; }
     const { table } = got;
+    if (locked(table)) return;
     let g = grid(table);
     let cells = got.cells;
     if (got.explicit && cells.length < 2) { MG.toast("계산할 칸을 두 개 이상 골라 주세요.", "warn"); return; }
@@ -526,28 +571,37 @@
     }
     const FN_OF = { sum: "SUM", avg: "AVERAGE", product: "PRODUCT" };
     const fn = FN_OF[kind];
-    const empty = (c) => !c || !c.innerText.replace(/[​\s]/g, "");
+    const empty = c => c && !c.dataset.formula && !protectedContent(c) && !c.textContent.replace(/[​\s]/g, "");
+    const width = c1 - c0 + 1, height = r1 - r0 + 1;
+    const rowAt = r => Array.from({length:width}, (_, i) => g[r]?.[c0 + i]);
+    const colAt = c => Array.from({length:height}, (_, i) => g[r0 + i]?.[c]);
+    const bottom = r1 > r0 && rowAt(r1).every(empty);
+    const right = !bottom && c1 > c0 && colAt(c1).every(empty);
+    const vertical = bottom || (!right && (height > 1 || width === 1));
+    const output = vertical ? rowAt(bottom ? r1 : r1 + 1) : colAt(right ? c1 : c1 + 1);
+    const needsNew = vertical ? !g[bottom ? r1 : r1 + 1] : !right && !g[r0][c1 + 1];
+    // 쓰기 전에 모든 대상부터 확인한다. 한 칸이라도 덮어쓸 수 없으면 표 전체를 보존한다.
+    if (cells.some(c => locked(c)) || (!needsNew && output.some(c => locked(c) || !empty(c)))) {
+      MG.toast("계산 결과를 넣을 칸에 내용이 있거나 잠겨 있어요. 빈 칸을 확보한 뒤 다시 계산해 주세요.", "warn"); return;
+    }
+    if ((!needsNew && output.some(c => c.colSpan !== 1 || c.rowSpan !== 1)) ||
+        needsNew && (g.some(row => row.length !== g[0].length) || [...table.rows].some(row => [...row.cells].some(c => !c.rowSpan)))) {
+      MG.toast("결과를 넣을 곳에 병합되지 않은 빈 칸이 필요해요.", "warn"); return;
+    }
     MG.record();
     const put = (cell, f) => { if (!cell) return; cell.dataset.formula = f; cell.textContent = ""; };
-    const rowEmpty = (r) => { for (let c = c0; c <= c1; c++) if (!empty(g[r]?.[c])) return false; return true; };
-    const colEmpty = (c) => { for (let r = r0; r <= r1; r++) if (!empty(g[r]?.[c])) return false; return true; };
     const targets = [];
-    if (r1 > r0 && rowEmpty(r1)) {
+    if (bottom) {
       // 블록 맨 아래 줄이 비었으면 그 줄에 열마다(한글처럼)
       for (let c = c0; c <= c1; c++) { put(g[r1][c], `=${fn}(${refName(r0, c)}:${refName(r1 - 1, c)})`); targets.push(g[r1][c]); }
-    } else if (c1 > c0 && colEmpty(c1)) {
+    } else if (right) {
       for (let r = r0; r <= r1; r++) { put(g[r][c1], `=${fn}(${refName(r, c0)}:${refName(r, c1 - 1)})`); targets.push(g[r][c1]); }
     } else if (r1 > r0 || c1 === c0) {
       // 여러 줄이면 바로 아래 줄에 열마다. 아래 줄이 없으면 한 줄 더한다
       if (!g[r1 + 1]) {
         const tr = table.rows[table.rows.length - 1];
-        const nr = tr.cloneNode(true);
-        for (const td of nr.cells) {
-          td.textContent = "";
-          td.removeAttribute("data-formula"); td.removeAttribute("data-fmt"); td.removeAttribute("title");
-          td.classList.remove("mg-cell-sel"); if (!td.className) td.removeAttribute("class");
-          td.rowSpan = 1;
-        }
+        const nr = document.createElement("tr");
+        for (const _ of g[r1]) nr.insertCell().innerHTML = "<br>";
         tr.after(nr);
         g = grid(table);
       }
@@ -599,5 +653,5 @@
     recalcAll();
   });
 
-  window.MGFormula = { parse, parseNum, recalcAll, setFormula, dialog, block, quick, menu, grid, refName, colName, evalIn: (cell) => makeCalc(cell.closest("table")).evalCell(cell) };
+  window.MGFormula = { parse, parseNum, recalcAll, shiftReferences, setFormula, dialog, block, quick, menu, grid, refName, colName, evalIn: (cell) => makeCalc(cell.closest("table")).evalCell(cell) };
 })();

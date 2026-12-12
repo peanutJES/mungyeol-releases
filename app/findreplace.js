@@ -82,7 +82,8 @@
         return;
       }
       if (n.nodeType !== Node.ELEMENT_NODE) return;
-      if (n !== editor && n.matches(SKIP)) { run = null; return; }
+      // 계산 결과는 식에서 다시 만들어진다. 찾기에는 보이고 바꿀 수 있는 범위에서는 제외한다.
+      if (n !== editor && (n.matches(SKIP) || n.matches(".locked") || (st.mode === "replace" && n.matches("[data-formula]")))) { run = null; return; }
       const boundary = n.matches(BLOCKS);
       if (boundary) run = null;
       for (const child of n.childNodes) walk(child);
@@ -580,7 +581,13 @@
   panel.addEventListener("click", (e) => {
     const b = e.target.closest("button, input[type=checkbox]");
     if (!b) return;
-    if (b.dataset.mode) { st.mode = b.dataset.mode; syncUI(); if (st.mode === "replace") $("fr-r").focus(); else $("fr-q").focus(); return; }
+    if (b.dataset.mode) {
+      st.mode = b.dataset.mode;
+      syncUI();
+      compute();
+      if (st.mode === "replace") $("fr-r").focus(); else $("fr-q").focus();
+      return;
+    }
     if (b.dataset.dir) { st.dir = b.dataset.dir; st.wrapPending = false; saveOpts(); syncUI(); previewFromCaret(); return; }
     if (b.matches("input[data-opt]")) {
       const k = b.dataset.opt;
@@ -647,7 +654,7 @@
     st.stale = true;
     clearTimeout(mTimer);
     mTimer = setTimeout(() => { if (st.open && !st.applying) compute(); }, 260);
-  }).observe(editor, { childList: true, subtree: true, characterData: true });
+  }).observe(editor, { childList: true, subtree: true, characterData: true, attributeFilter: ["data-formula", "contenteditable"] });
 
   // F3 / Shift+F3: 창이 닫혀 있어도 마지막 찾은 말로
   document.addEventListener("keydown", (e) => {

@@ -631,17 +631,37 @@
       const block = getBlock(node), index = blocks.indexOf(block);
       if (index < 0) return null;
       const before = document.createRange(); before.selectNodeContents(block); before.setEnd(node, offset);
-      return { block: index, offset: before.toString().length };
+      // 줄바꿈 앞·뒤와 꾸밈 경계는 글자 수만으로 구별할 수 없다.
+      const path = [];
+      for (let child = node; child !== block; child = child.parentNode) {
+        path.unshift(Array.prototype.indexOf.call(child.parentNode.childNodes, child));
+      }
+      return { block: index, offset: before.toString().length, path, type: node.nodeType, at: offset };
     };
+    const picked = window.MGObjects?.cellBlock();
+    let cellBlock;
+    if (picked && r.collapsed && picked.focus.contains(r.startContainer)) {
+      const ids = new Map(blocks.map((el, i) => [el, i]));
+      cellBlock = { cells: picked.cells.map(el => ids.get(el)), anchor: ids.get(picked.anchor), focus: ids.get(picked.focus), part: picked.part };
+    }
     const selection = window.getSelection();
-    return { start, end: start + r.toString().length, first: position(r.startContainer, r.startOffset), last: position(r.endContainer, r.endOffset), backward: !r.collapsed && selection.anchorNode === r.endContainer && selection.anchorOffset === r.endOffset };
+    return { start, end: start + r.toString().length, first: position(r.startContainer, r.startOffset), last: position(r.endContainer, r.endOffset), cellBlock, backward: !r.collapsed && selection.anchorNode === r.endContainer && selection.anchorOffset === r.endOffset };
   }
   function setCaret(sel) {
     if (!sel) return;
     const blocks = historyBlocks();
     const at = (off, position) => {
       const root = position && blocks[position.block] || editor;
-      const { parts } = textRuns(root), value = position && root !== editor ? position.offset : off;
+      const value = position && root !== editor ? position.offset : off;
+      if (root !== editor && Array.isArray(position.path)) {
+        const node = position.path.reduce((n, i) => n?.childNodes[i], root);
+        if (node && node.nodeType === position.type && position.at >= 0 && position.at <= (node.nodeType === 3 ? node.length : node.childNodes.length)) {
+          const before = document.createRange(); before.selectNodeContents(root); before.setEnd(node, position.at);
+          if (before.toString().length === value) return [node, position.at];
+        }
+      }
+      // 임시 표시 제거·텍스트 노드 병합으로 경로가 달라진 경우와 구버전 복구 사본.
+      const { parts } = textRuns(root);
       // A blank HWPX paragraph may wrap its placeholder in language/font runs.
       if (!parts.length && root !== editor && !root.textContent) {
         const breaks = root.querySelectorAll("br");
@@ -655,7 +675,17 @@
     };
     const r = document.createRange();
     try {
-      r.setStart(...at(sel.start, sel.first)); r.setEnd(...at(sel.end, sel.last)); selectRange(r);
+      r.setStart(...at(sel.start, sel.first)); r.setEnd(...at(sel.end, sel.last));
+      if (sel.cellBlock && window.MGObjects) {
+        const { cells, anchor, focus, part } = sel.cellBlock;
+        const picked = cells.map(i => blocks[i]), table = blocks[focus]?.closest("table");
+        if (table && blocks[focus].contains(r.startContainer) && picked.includes(blocks[anchor]) && picked.includes(blocks[focus])
+            && picked.every(c => c?.matches("td,th") && c.closest("table") === table)) {
+          window.MGObjects.selectCells(picked, blocks[anchor], blocks[focus], r, part);
+          return;
+        }
+      }
+      selectRange(r);
       if (sel.backward) window.getSelection().setBaseAndExtent(r.endContainer, r.endOffset, r.startContainer, r.startOffset);
     } catch { /* 자리 못 찾음 */ }
   }
@@ -669,17 +699,22 @@
     const html = snapHTML();
     const noteStyles = snapNoteStyles();
     const margins = snapMargins();
-    if (history.cur && html === history.cur.html && noteStyles === history.cur.noteStyles && margins === history.cur.margins) { history.cur.sel = caretOffsets(); history.cur.noteFocus = historyNoteFocus(); return; }
+    const { font, fontWeight } = doc.settings;
+    if (history.cur && html === history.cur.html && noteStyles === history.cur.noteStyles && margins === history.cur.margins
+        && font === history.cur.font && fontWeight === history.cur.fontWeight) {
+      history.cur.sel = caretOffsets(); history.cur.noteFocus = historyNoteFocus();
+      return;
+    }
     if (history.cur) history.undo.push(history.cur);
     if (history.undo.length > 300) history.undo.shift();
     history.redo = [];
-    history.cur = { html, noteStyles, margins, sel: caretOffsets(), noteFocus: historyNoteFocus() };
+    history.cur = { html, noteStyles, margins, font, fontWeight, sel: caretOffsets(), noteFocus: historyNoteFocus() };
     document.dispatchEvent(new CustomEvent("mg:history"));
   }
   function resetHistory() {
     clearTimeout(history.timer); history.timer = 0;
     history.undo = []; history.redo = []; history.imgIds.clear(); history.imgById.clear();
-    history.cur = { html: snapHTML(), noteStyles: snapNoteStyles(), margins: snapMargins(), sel: null, noteFocus: null };
+    history.cur = { html: snapHTML(), noteStyles: snapNoteStyles(), margins: snapMargins(), font: doc.settings.font, fontWeight: doc.settings.fontWeight, sel: null, noteFocus: null };
     document.dispatchEvent(new CustomEvent("mg:history"));
   }
   // 한글 글자 폭·굵기 측정값은 실행 취소 사본에 없다. 같은 모양이면 이미 잰 화면 요소를 유지한다.
@@ -733,6 +768,7 @@
     const viewport = window.MG.captureViewport();
     const noteFocus = Object.hasOwn(st, "noteFocus") ? st.noteFocus : historyNoteFocus();
     const marginsChanged = st.margins !== snapMargins();
+    const fontChanged = st.font !== doc.settings.font || st.fontWeight !== doc.settings.fontWeight;
     history.restoring = true;
     try {
       clearTimeout(changeTimer);
@@ -741,15 +777,18 @@
       editor.querySelectorAll(".mg-temp,.mg-ai-draft,.mg-ai-imgwait").forEach(n => n.remove());
       patchMarkup(editor, unsnap(st.html));
       doc.settings.noteStyles = normalizeNoteStyles(JSON.parse(st.noteStyles || "null"));
-      if (marginsChanged) {
-        doc.settings.margins = JSON.parse(st.margins);
-        renderPage();
+      if (fontChanged) {
+        doc.settings.font = st.font;
+        if (st.fontWeight == null) delete doc.settings.fontWeight;
+        else doc.settings.fontWeight = st.fontWeight;
       }
+      if (marginsChanged) doc.settings.margins = JSON.parse(st.margins);
+      if (marginsChanged || fontChanged) renderPage();
       setCaret(st.sel);
       window.MGNotes?.restoreHistoryFocus(noteFocus);
     } finally { history.restoring = false; }
     if (!doc.dirty) { doc.dirty = true; host.setDirty(true); showTitle(); }
-    if (!marginsChanged) refreshDocument();
+    if (!marginsChanged && !fontChanged) refreshDocument();
     window.MG.restoreViewport(viewport);
     requestAnimationFrame(() => window.MG.restoreViewport(viewport));
     document.dispatchEvent(new CustomEvent("mg:history", { detail: { restored: true } }));
@@ -762,6 +801,8 @@
     restoreState(history.cur);
   }
   function redo() {
+    // 실행 취소 후 새로 쓴 글이 기록 타이머를 기다리는 중이면 이전 갈래로 덮지 않는다.
+    if (history.timer) record();
     if (!history.redo.length) return;
     history.undo.push(history.cur);
     history.cur = history.redo.pop();
@@ -879,6 +920,8 @@
 
   function loadDocument({ title, html, settings, path = null, sourcePath = null, sourceKind = null, chartCopyReason = null, sample = false }) {
     doc.turn++;
+    window.MGFind?.close(false);
+    window.MGObjects?.clearCells();
     proofComposing = false;
     ui.ignoredProof = new Set();
     doc.password = null;
@@ -905,7 +948,19 @@
     reflectFontFamily(getComputedStyle(editor).fontFamily);
     resetAIThread();
     resetHistory();
-    window.MGFonts?.documentLoaded();
+    const { turn, settings: initial } = doc;
+    const { font, fontWeight } = initial;
+    window.MGFonts?.documentLoaded()?.then(() => {
+      // 글꼴 확인이 끝나기 전에 편집해도 기본 글꼴 대체만으로 실행 취소 단계가 생기면 안 된다.
+      if (turn !== doc.turn || (font === initial.font && fontWeight === initial.fontWeight)
+          || history.cur?.font !== font || history.cur?.fontWeight !== fontWeight) return;
+      for (const state of [history.cur, ...history.undo, ...history.redo]) {
+        if (state && state.font === font && state.fontWeight === fontWeight) {
+          state.font = initial.font;
+          state.fontWeight = initial.fontWeight;
+        }
+      }
+    });
   }
 
   // ---------------------------------------------------------------- 쪽 설정·쪽 나눔 표시
@@ -1573,7 +1628,9 @@
     };
     if (variant && window.MGNotes?.formatSelection(style)) { reflectFormat(); return; }
     const range = restoreRange();
-    if (coversDocument(range)) {
+    const whole = coversDocument(range);
+    if (whole) {
+      record();
       // 2.6.31: 글 전체를 고르고 바꾼 글꼴은 문서 기본 글꼴도 된다(새 문단·'본문'도 그 글꼴로)
       doc.settings.font = font;
       delete doc.settings.fontWeight;
@@ -1614,7 +1671,7 @@
         if (from < to) parts.push({node, from, to});
       }
       if (!parts.length) return;
-      record();
+      if (!whole) record();
       const formatted = [];
       for (const {node, from, to} of parts) {
         if (to < node.length) node.splitText(to);
@@ -2326,9 +2383,9 @@
     await openHere(file, true);
   }
   async function openHere(file, replacing = false) {
+    const turn = doc.turn;
     const r = await host.doc.open(file || null);
     if (!r || r.cancelled) return;
-    if (replacing && !(await allowDiscard())) return;
     await window.MGFonts?.prepareDocument();
     let html = r.html || "";
     let password = null;
@@ -2336,6 +2393,12 @@
       const got = await askPassword(r.title, r.encrypted);
       if (!got) return;
       ({ html, password } = got);
+    }
+    // 파일을 읽는 동안 빈 창에 입력했거나 다른 문서가 먼저 열렸다면 그 내용을 보존한다.
+    if (replacing) {
+      if (turn !== doc.turn || !(await allowDiscard()) || turn !== doc.turn) return;
+    } else if (turn !== doc.turn || !pristine()) {
+      return host.newWindow(file);
     }
     const kinds = { hwpx: "한글 문서", hwp: "한글 문서", docx: "Word 문서", txt: "텍스트", md: "마크다운", html: "웹 문서", htm: "웹 문서", fwp: "이전 문결 문서" };
     loadDocument({ title: r.chartCopyReason ? `${r.title} (편집 사본)` : r.title, html: sanitize(html), settings: r.settings, path: r.editable ? r.path : null, sourcePath: r.path, sourceKind: kinds[r.format] || null, chartCopyReason: r.chartCopyReason });
@@ -2398,8 +2461,15 @@
   }
   let pendingSave = null;
   function saveDoc(saveAs = false, format = null) {
-    if (!pendingSave) pendingSave = saveDocument(saveAs, format).finally(() => { pendingSave = null; });
-    return pendingSave;
+    const turn = doc.turn, previous = pendingSave;
+    if (previous && previous.turn === turn && previous.saveAs === saveAs && previous.format === format) return previous.promise;
+    // 진행 중인 일반 저장에 ‘다른 이름으로 저장’ 요청을 합치면 사본이 만들어지지 않는다.
+    const next = { turn, saveAs, format };
+    const run = () => turn === doc.turn ? saveDocument(saveAs, format) : false;
+    const task = previous ? previous.promise.then(run, run) : run();
+    next.promise = task.finally(() => { if (pendingSave === next) pendingSave = null; });
+    pendingSave = next;
+    return next.promise;
   }
   async function saveDocument(saveAs, format) {
     const turn = doc.turn;
@@ -3049,7 +3119,7 @@
     { id: "image", icon: "imageAI", label: "그림 만들어 넣기", sub: "설명대로 그림을 그려 넣기" },
     { id: "fill", icon: "tableAI", label: "이 문서 양식 채우기", sub: "빈 칸을 알맞은 자리에 채우기" },
   ];
-  const ai = { status: null, history: [], busy: null, scope: "document", scopeChosen: false, target: null, targetText: "", turn: 0 };
+  const ai = { status: null, history: [], busy: null, scope: "document", scopeChosen: false, scopeRevision: 0, freshScope: false, target: null, targetText: "", turn: 0 };
   const PROVIDER_ORDER = ["anthropic", "openai", "gemini", "xai"];
 
   async function loadAIStatus() {
@@ -3092,11 +3162,21 @@
   function resetAIThread() {
     ai.history = [];
     ai.turn++;
-    if (ai.busy) cancelAI();
+    if (ai.busy) {
+      cancelAI();
+      // 이전 연결이 응답하지 않아도 새 대화와 다음 문서는 즉시 사용할 수 있다.
+      ai.busy = null;
+      ai.designCancel = null;
+      setSending(false);
+    }
+    ai.target = null;
+    ai.targetText = "";
+    ai.freshScope = false;
     $("ai-thread").innerHTML = "";
     CSS.highlights?.delete("ai-target");
     renderAIHome();
     renderAIHead();
+    updateScopeNote();
   }
 
   function contextFor(scope) {
@@ -3110,6 +3190,11 @@
   function setScope(scope, chosen = true) {
     ai.scope = scope;
     ai.scopeChosen = chosen;
+    // 같은 '고른 부분'도 다시 누르면 새로 선택한 글만 요청에 담는다.
+    if (chosen) {
+      ai.scopeRevision++;
+      ai.freshScope = true;
+    }
     setSeg($("scope-seg"), (b) => b.dataset.scope === scope);
     updateScopeNote();
   }
@@ -3121,7 +3206,7 @@
     quick.hidden = !count || !!ai.busy;
     if (count) quick.querySelector("small").textContent = "고른 글 " + nf(count) + "자";
     const n = ai.scope === "selection" ? count : Array.from(contextFor(ai.scope).text).length;
-    $("scope-note").textContent = ai.history.length ? "이어서 묻기" : ai.scope === "none" ? "문서 글은 보내지 않아요" : ai.scope === "document" ? `문서 전체 ${nf(n)}자를 보내요` : n ? `고른 글 ${nf(n)}자를 보내요` : "본문에서 글을 골라 주세요";
+    $("scope-note").textContent = ai.history.length && !ai.freshScope ? "이어서 묻기" : ai.scope === "none" ? "문서 글은 보내지 않아요" : ai.scope === "document" ? `문서 전체 ${nf(n)}자를 보내요` : n ? `고른 글 ${nf(n)}자를 보내요` : "본문에서 글을 골라 주세요";
   }
 
   function renderMarkdownLite(text) {
@@ -3173,7 +3258,9 @@
     if (action === "proof") { window.MGAIProof?.open(); return; }
     if (ai.busy) return;
     // 설정을 확인하는 동안 선택이 다른 곳으로 옮겨져도, 누를 때 고른 글만 보낸다.
-    const requested = ai.scope === "selection" && (action !== "chat" || !ai.history.length)
+    const requestTurn = ai.turn, scopeRevision = ai.scopeRevision;
+    const continuing = action === "chat" && ai.history.length > 0 && !ai.freshScope;
+    const requested = ai.scope === "selection" && !continuing
       ? { ...contextFor("selection"), turn: doc.turn } : null;
     if (requested && !requested.text) { toast("본문에서 글을 다시 골라 주세요.", "warn"); return; }
     const design = action === "chat" && window.MGDesign?.isRequest(prompt);
@@ -3184,7 +3271,7 @@
     // 그림 부탁은 글 AI에게 보내지 않고, 그릴 AI·그림 모델·요금·시간을 묻는 카드로 연다
     // (사용자 제보 2026-11-29: 글 AI가 “아이콘도 이미지라 문결 안에서는 만들 수 없어요”라고 답하던 일)
     if (!design && action === "chat" && !noImage && window.MGAI?.looksLikeImageAsk(prompt)) {
-      const prev = [...ai.history].reverse().find((h) => h.role === "assistant")?.text || null;
+      const prev = continuing ? [...ai.history].reverse().find((h) => h.role === "assistant")?.text || null : null;
       window.MGAI.imageAsk(prompt.trim(), { prev });
       $("prompt").value = ""; autoGrow();
       return;
@@ -3196,6 +3283,7 @@
     const assignment = team?.team?.jobs?.[job];
     const together = !design && (assignment?.picks?.length || 0) > 1;
     if (!ai.status?.ready) await loadAIStatus();
+    if (requestTurn !== ai.turn || scopeRevision !== ai.scopeRevision) return;
     if (!ai.status?.ready && !assignment?.using) { openAISetup(); return; }
     if (ai.busy) return;
     if (requested && (requested.turn !== doc.turn || !editor.contains(requested.range.commonAncestorContainer) ||
@@ -3203,10 +3291,12 @@
       toast("고른 글이 바뀌었어요. 다시 골라 주세요.", "warn"); return;
     }
     if (ui.inspector !== "ai") setInspector("ai");
-    const follow = !design && ai.history.length > 0 && action === "chat";
-    if (!follow && !design && ai.history.length) resetAIThread();
-    let scope = requested ? "selection" : ai.scope;
-    if (!follow && action !== "chat" && scope === "none") scope = "document";
+    const follow = !design && continuing;
+    const scope = requested ? "selection" : ai.scope;
+    if (action !== "chat" && scope === "none") {
+      toast("AI에 보낼 글을 ‘고른 부분’이나 ‘문서 전체’에서 선택해 주세요.", "warn");
+      return;
+    }
     if (!follow && scope === "selection" && !requested && !contextFor("selection").text) {
       toast("본문에서 글을 다시 골라 주세요.", "warn"); return;
     }
@@ -3218,6 +3308,8 @@
     const ro = (w) => { const c = String(w).replace(/[^가-힣]+$/, "").slice(-1).charCodeAt(0); const j = c >= 0xac00 && c <= 0xd7a3 ? (c - 0xac00) % 28 : 0; return j && j !== 8 ? "으로" : "로"; };
     const shown = prompt.trim() || (action === "translate" && lang ? `${lang}${ro(lang)} 번역` : meta?.label) || "";
     if (!shown) return;
+    if (!follow && (!design || ai.freshScope) && ai.history.length) resetAIThread();
+    ai.freshScope = false;
     $("ai-home").innerHTML = "";
     const thread = $("ai-thread");
     const user = document.createElement("div");
@@ -3281,15 +3373,24 @@
       });
     }
     const started = performance.now();
-    const res = await host.ai.ask(id, { action: follow ? "chat" : action, prompt: follow ? prompt : prompt, context: ctx.text, scope, title: doc.title, lang, history: follow ? ai.history : [] }, (piece) => {
-      if (turn !== ai.turn) return;
-      acc += piece;
-      if (!raf) raf = requestAnimationFrame(paint);
-    });
+    let res;
+    try {
+      res = await host.ai.ask(id, { action, prompt, context: ctx.text, scope, title: scope === "none" ? "" : doc.title, lang, history: follow ? ai.history : [] }, (piece) => {
+        if (turn !== ai.turn || ai.busy !== id) return;
+        acc += piece;
+        if (!raf) raf = requestAnimationFrame(paint);
+      });
+    } catch {
+      res = { ok: false, error: "AI 연결이 끊겼어요. 다시 시도해 주세요." };
+      if (turn === ai.turn && action === "chat" && !$("prompt").value) { $("prompt").value = prompt; autoGrow(); }
+    } finally {
+      cancelAnimationFrame(raf);
+      if (ai.busy === id) {
+        ai.busy = null;
+        setSending(false);
+      }
+    }
     if (turn !== ai.turn) return;
-    cancelAnimationFrame(raf);
-    ai.busy = null;
-    setSending(false);
     if (!res.ok) {
       if (acc && res.code === "cancelled") { body.innerHTML = renderAIReply(acc); }
       else {
@@ -3446,7 +3547,9 @@
   }
   function cancelAI() {
     ai.designCancel?.();
-    if (ai.busy) host.ai.cancel(ai.busy);
+    if (ai.busy) {
+      try { Promise.resolve(host.ai.cancel(ai.busy)).catch(report); } catch (error) { report(error); }
+    }
   }
   function setSending(on) {
     if (on) hideSelbar();
@@ -4382,7 +4485,7 @@
     const recovery = isAndroid && host.readRecovery ? await host.readRecovery().catch(error => { report(error); return null; }) : null;
     let restored = null;
     const pendingOpen = host.takePendingOpen ? await host.takePendingOpen() : info.pendingOpen;
-    if (pendingOpen) await openDoc(pendingOpen).catch((err) => { report(err); loadDocument({ title: "제목 없는 문서", html: "<p><br></p>" }); });
+    if (pendingOpen) await openDoc(pendingOpen).catch((err) => { report(err); if (!doc.turn && pristine()) loadDocument({ title: "제목 없는 문서", html: "<p><br></p>" }); });
     // 두 번째부터 뜨는 창(새 문서)은 예시 대신 빈 문서로 연다
     // 예시 문서는 점검 때만 연다. 평소에는 빈 새 문서로 시작한다(사용자 요청)
     else if (recovery) restored = await restoreAndroid(recovery);
@@ -4421,7 +4524,7 @@
     renderPage, refreshDocument, pageSize, setZoom, fitZoom, documentRect, scaledEditorRect, setInspector, setSidebar, togglePanel, openFind, closeFind,
     getPageView, setPageView, pageSlot, pageViewRowLimit:wrappedColumns ? 8 : 1, displayedPaperWidth, displayedPaperHeight, setSpread, spreadActive, spreadPitchX, spreadPageCount, pageAtPoint, numberText,
     showMenu, showMarginMenu, hidePopover, openSheet, closeSheet, simpleSheet, sheetError, applyStyle, styleParagraph, setFontSize, stepFontSize, blankSizeBlock, setLineHeight, setMark, markState, reflectMark, reflectFormat, captureViewport, restoreViewport, focusWithoutScroll,
-    newDoc, openDoc, saveDoc, exportDoc, printDoc, about, docHTML, encryptText, textRuns, rangeFor, textBlocks, refreshProof, proofIssues: () => proofIssues,
+    newDoc, openDoc, saveDoc, get saving() { return !!pendingSave; }, exportDoc, printDoc, about, docHTML, encryptText, textRuns, rangeFor, textBlocks, refreshProof, proofIssues: () => proofIssues,
     tablePicker, insertChart, shapeMenu, insertNote, insertLink, insertFormula, insertSymbol, insertImage, renumberNotes, pageBreak, privacyCheck, proofList, notesList,
     undo, redo, commit, record, history, settle,
     runAI, polishSelection, openAISetup, modelStorageRow, loadAIStatus, renderMarkdownLite, menus, actions, welcome, loadDocument, placeSelbar, hideSelbar,

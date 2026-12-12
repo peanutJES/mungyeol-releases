@@ -280,6 +280,30 @@
   const hexColor = (s) => (!s || s === "none" || !/^#[0-9a-f]{6}/i.test(s) ? null : s.slice(0, 7));
   const FONT_LANGS = [["HANGUL", "h"], ["LATIN", "l"], ["HANJA", "c"], ["JAPANESE", "j"], ["OTHER", "o"], ["SYMBOL", "s"], ["USER", "u"]];
 
+  // 편집기의 캡션과 문서 미리보기가 같은 번호 모양을 사용한다.
+  const fmtNum = (n, f) => {
+    if (!Number.isInteger(n) || n < 1 || n > 65535) return String(n);
+    const circled = (base, max) => (n >= 1 && n <= max ? String.fromCharCode(base + n - 1) : String(n));
+    switch (f) {
+      case "CIRCLED_DIGIT": return circled(0x2460, 20);
+      case "ROMAN_CAPITAL": return roman(n).toUpperCase();
+      case "ROMAN_SMALL": return roman(n);
+      case "LATIN_CAPITAL": return latinNum(n).toUpperCase();
+      case "LATIN_SMALL": return latinNum(n);
+      case "CIRCLED_LATIN_CAPITAL": return circled(0x24b6, 26);
+      case "CIRCLED_LATIN_SMALL": return circled(0x24d0, 26);
+      case "HANGUL_SYLLABLE": case "HANGUL": return "가나다라마바사아자차카타파하"[(n - 1) % 14];
+      case "CIRCLED_HANGUL_SYLLABLE": return circled(0x326e, 14);
+      case "HANGUL_JAMO": return "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ"[(n - 1) % 14];
+      case "CIRCLED_HANGUL_JAMO": return circled(0x3260, 14);
+      case "HANGUL_PHONETIC": return ["일", "이", "삼", "사", "오", "육", "칠", "팔", "구", "십"][(n - 1) % 10];
+      case "IDEOGRAPH": return ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"][(n - 1) % 10];
+      default: return String(n);
+    }
+  };
+  function roman(n) { const t = [[1000, "m"], [900, "cm"], [500, "d"], [400, "cd"], [100, "c"], [90, "xc"], [50, "l"], [40, "xl"], [10, "x"], [9, "ix"], [5, "v"], [4, "iv"], [1, "i"]]; let s = ""; for (const [v, r] of t) while (n >= v) { s += r; n -= v; } return s; }
+  function latinNum(n) { let s = ""; while (n > 0) { n--; s = String.fromCharCode(97 + (n % 26)) + s; n = Math.floor(n / 26); } return s; }
+
   function newDoc() {
     return { charShapes: [], paraShapes: [], styles: [], borderFills: [], numberings: [], bullets: [], fonts: {}, bins: new Map(), sections: [], memos: new Map(), memoShapes: {} };
   }
@@ -568,7 +592,14 @@
               continue;
             } else if (cc.n === "autoNum") {
               const a = kid(cc, "autoNumFormat")?.a || {};
-              items.push({ k: "obj", obj: { type: "autonum", kind: cc.a.numType || "PAGE", number: num(cc.a.num, 1), format: a.type, prefix: a.prefixChar, suffix: a.suffixChar }, cs });
+              const obj = { type: "autonum", kind: cc.a.numType || "PAGE", number: num(cc.a.num, 1), format: a.type, prefix: a.prefixChar, suffix: a.suffixChar };
+              if (["TABLE", "PICTURE", "FIGURE"].includes(obj.kind)) {
+                if (a.userChar) obj.userChar = a.userChar;
+                if (/^(1|true)$/i.test(a.supscript)) obj.sup = 1;
+                const display = obj.format === "USER_CHAR" && obj.userChar || fmtNum(obj.number, obj.format);
+                if (display !== String(obj.number)) obj.display = display;
+              }
+              items.push({ k: "obj", obj, cs });
               continue;
             } else if (cc.n === "newNum" && cc.a.numType === "PAGE") para.pageStart = num(cc.a.num, 1);
             else if (cc.n === "pageHiding") para.pageVisibility = { header: cc.a.hideHeader === "1", footer: cc.a.hideFooter === "1", number: cc.a.hidePageNum === "1" };
@@ -1346,27 +1377,6 @@
 
     // ---- 번호 문단
     const counters = new Map();
-    const fmtNum = (n, f) => {
-      const circled = (base, max) => (n >= 1 && n <= max ? String.fromCharCode(base + n - 1) : String(n));
-      switch (f) {
-        case "CIRCLED_DIGIT": return circled(0x2460, 20);
-        case "ROMAN_CAPITAL": return roman(n).toUpperCase();
-        case "ROMAN_SMALL": return roman(n);
-        case "LATIN_CAPITAL": return latinNum(n).toUpperCase();
-        case "LATIN_SMALL": return latinNum(n);
-        case "CIRCLED_LATIN_CAPITAL": return circled(0x24b6, 26);
-        case "CIRCLED_LATIN_SMALL": return circled(0x24d0, 26);
-        case "HANGUL_SYLLABLE": case "HANGUL": return "가나다라마바사아자차카타파하"[(n - 1) % 14];
-        case "CIRCLED_HANGUL_SYLLABLE": return circled(0x326e, 14);
-        case "HANGUL_JAMO": return "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ"[(n - 1) % 14];
-        case "CIRCLED_HANGUL_JAMO": return circled(0x3260, 14);
-        case "HANGUL_PHONETIC": return ["일", "이", "삼", "사", "오", "육", "칠", "팔", "구", "십"][(n - 1) % 10];
-        case "IDEOGRAPH": return ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"][(n - 1) % 10];
-        default: return String(n);
-      }
-    };
-    function roman(n) { const t = [[1000, "m"], [900, "cm"], [500, "d"], [400, "cd"], [100, "c"], [90, "xc"], [50, "l"], [40, "xl"], [10, "x"], [9, "ix"], [5, "v"], [4, "iv"], [1, "i"]]; let s = ""; for (const [v, r] of t) while (n >= v) { s += r; n -= v; } return s; }
-    function latinNum(n) { let s = ""; while (n > 0) { n--; s = String.fromCharCode(97 + (n % 26)) + s; n = Math.floor(n / 26); } return s; }
     const headingText = (ps, section) => {
       const hd = ps.heading;
       if (!hd || hd.type === "NONE") return null;

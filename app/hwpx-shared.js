@@ -1107,7 +1107,13 @@ class Builder {
       item.hasCaption = true;
       group.forEach(p => attached.add(p));
     }
-    return attached.size ? paras.filter(p => !attached.has(p)) : paras;
+    const body = attached.size ? paras.filter(p => !attached.has(p)) : paras;
+    // 표나 그림이 사라졌거나 중간에 다른 문단이 생겼으면 남은 번호는 보이는 글로 고정한다.
+    // 연결되지 않은 자동 번호 필드가 한글에서 다른 개체의 번호로 바뀌지 않게 한다.
+    for (const p of body) if (p.caption) {
+      p.items = p.items.map(it => it.captionNumber ? { k: "t", s: it.plain, cs: it.cs } : it);
+    }
+    return body;
   }
 
   state(inCell) {
@@ -1153,7 +1159,11 @@ class Builder {
         st.ensure(ctx).items.push({ k: "t", s: t, cs: ctx.cs });
       },
       br(ctx, fromText = false) { const p = st.ensure(ctx); p.items.push({ k: "br", cs: ctx.cs, fromText }); p.forced = true; },
-      obj(xml, ctx, plain, isObj = false) { const p = st.ensure(ctx); p.items.push({ k: "x", xml, cs: ctx.cs, plain: plain || "", obj: isObj }); p.forced = true; },
+      obj(xml, ctx, plain, isObj = false) {
+        const p = st.ensure(ctx), item = { k: "x", xml, cs: ctx.cs, plain: plain || "", obj: isObj };
+        p.items.push(item); p.forced = true;
+        return item;
+      },
       push(p) {
         if (st.pageBreak && !inCell) { p.pageBreak = true; st.pageBreak = false; }
         if (st.colBreak && !inCell) { p.colBreak = true; st.colBreak = false; }
@@ -1207,12 +1217,12 @@ class Builder {
     if (tag === "span" && ctx.inCaption && node.attrs["data-hwp-caption"]) {
       const a = captionData(node);
       const prefix = fieldText(a.prefix), suffix = fieldText(a.suffix);
-      const label = prefix + a.number + suffix;
+      const label = prefix + (a.display || a.number) + suffix;
       // 자동 번호를 직접 고친 경우에는 편집한 글자 그대로 저장한다.
       if (["TABLE", "PICTURE", "FIGURE"].includes(a.kind) && Number.isInteger(a.number) && a.number >= 0 && a.number <= 65535 &&
           node.kids.length === 1 && node.kids[0].text === label) {
-        const xml = `<hp:ctrl><hp:autoNum num="${a.number}" numType="${a.kind}"><hp:autoNumFormat type="${pageShape(a.format)}" userChar="" prefixChar="${aesc(prefix)}" suffixChar="${aesc(suffix)}" supscript="0"/></hp:autoNum></hp:ctrl>`;
-        st.obj(xml, { ...ctx, cs: this.charFrom(node, ctx.cs) }, label);
+        const xml = `<hp:ctrl><hp:autoNum num="${a.number}" numType="${a.kind}"><hp:autoNumFormat type="${pageShape(a.format)}" userChar="${aesc(fieldText(a.userChar))}" prefixChar="${aesc(prefix)}" suffixChar="${aesc(suffix)}" supscript="${a.sup === 1 ? 1 : 0}"/></hp:autoNum></hp:ctrl>`;
+        st.obj(xml, { ...ctx, cs: this.charFrom(node, ctx.cs) }, label).captionNumber = true;
         return;
       }
     }
@@ -1357,13 +1367,17 @@ class Builder {
       if (!ctx.inCell && !ctx.inNote && !ctx.inPageArea) {
         const meta = {};
         if (/^h[1-6]$/.test(tag)) meta.tag = tag;
+        if (tag === "blockquote" && made.length === 1) {
+          meta.tag = tag;
+          meta.quoteInset = R(cs.size * 100 + 300);
+        }
         for (const [attribute, key] of [["data-toc-outline", "outline"], ["data-toc-style", "style"]]) {
           const level = Number(node.attrs[attribute]);
           if (Number.isInteger(level) && level >= 1 && level <= 10) meta[key] = level;
         }
         if (/^bookmark-[\w-]{1,160}$/.test(node.attrs["data-toc-entry"] || "")) meta.entry = node.attrs["data-toc-entry"];
-        const tocClass = (node.attrs.class || "").split(/\s+/).filter(value => /^doc-style-toc-(?:title|[1-9]|10)$/.test(value)).join(" ");
-        if (tocClass) meta.class = tocClass;
+        const styleClass = cls.filter(value => /^(?:doc-style-toc-(?:title|[1-9]|10)|doc-title|doc-subtitle|paper-kicker|paper-deck)$/.test(value)).join(" ");
+        if (styleClass) meta.class = styleClass;
         if (Object.keys(meta).length) made[0].editor = { ...made[0].editor, ...meta };
         if (options) {
           made[0].editor = { ...made[0].editor, tocStart: options };
@@ -2057,7 +2071,7 @@ function columnWidths(table) {
   return widths;
 }
 
-function fontFamily(face, keepNamedCut = false) {
+function fontFamily(face, keepNamedCut = false, single = false) {
   const name = String(face || "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 255);
   if (!name) return "";
   // 이 PC에 없는 한글 글꼴(HY울릉도M 등)은 크로미엄이 아무 글꼴로나 바꾸어 굵은 글자가 뭉개질 수 있어,
@@ -2071,7 +2085,9 @@ function fontFamily(face, keepNamedCut = false) {
     if (base) aliases.push(base);
     if (/^Pretendard$/i.test(base || name)) aliases.push("Pretendard Variable");
   }
-  return aliases.map(face => `"${face.replace(/["\\]/g, "\\$&")}"`).join(",") + "," + fallback;
+  const names = aliases.map(face => `"${face.replace(/["\\]/g, "\\$&")}"`);
+  // 문서 설정에는 글꼴 하나만 넣을 수 있다. 글자 모양에는 대체 글꼴도 함께 둔다.
+  return single ? names[0] : names.join(",") + "," + fallback;
 }
 
 function fontScript(char, previous) {
@@ -2374,9 +2390,10 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
         // A binary paragraph's structural end is outside the selected text of a multi-paragraph memo.
         if (c === "\r" && i === p.text.length - 1 && activeMemos.size) continue;
         if (typeof c === "object") {
-          if (p.caption && c.type === "autonum" && ["TABLE", "PICTURE", "FIGURE"].includes(c.kind)) {
+          // 표를 지우거나 캡션을 떼어 저장했던 파일에도 번호 필드는 본문에 남아 있다.
+          if (c.type === "autonum" && ["TABLE", "PICTURE", "FIGURE"].includes(c.kind)) {
             flush();
-            const label = (c.prefix || "") + c.number + (c.suffix || "");
+            const label = (c.prefix || "") + (c.display || c.number) + (c.suffix || "");
             const attr = esc(JSON.stringify(c));
             const css = runStyle(shape, faces.h || faces.l, "h");
             html += `<span data-hwp-caption="${attr}" style="${esc(css)}">${esc(label)}</span>`;
@@ -2450,9 +2467,12 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
     // 둘째 줄부터 |indent|만큼 들여 쓴다. CSS의 음수 text-indent는 첫 줄을 여백 밖으로 내보내므로,
     // 왼쪽 여백에 |indent|를 더하고 첫 줄만 그만큼 당겨 한글과 같은 자리에 둔다(표 칸 밖으로 튀어나가지 않게).
     const hang = Number.isFinite(ps.indent) && ps.indent < 0 ? -ps.indent : 0;
+    // 인용 왼쪽 선과 안쪽 여백은 편집기 CSS가 더한다. 다시 저장할 때마다 여백을 더하지 않는다.
+    const quote = !inCell && p.editor?.tag === "blockquote" && !/<(?:table|figure)\b/.test(html);
+    const quoteInset = quote && Number.isInteger(p.editor.quoteInset) && p.editor.quoteInset > 0 && p.editor.quoteInset <= 409900 ? p.editor.quoteInset : 0;
     for (const [css, key] of [["margin-left", "left"], ["margin-right", "right"], ["text-indent", "indent"], ["margin-top", "prev"], ["margin-bottom", "next"]]) {
       if (!Number.isFinite(ps[key])) continue;
-      const value = key === "left" ? ps.left + hang : ps[key];
+      const value = key === "left" ? ps.left + hang - quoteInset : ps[key];
       props.push(`${css}:${value / 100}pt`);
     }
     if (hang && !Number.isFinite(ps.left)) props.push(`margin-left:${hang / 100}pt`);
@@ -2494,8 +2514,8 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
     if (outline) attributes.push(`data-toc-outline="${outline}"`);
     if (styleLevel) attributes.push(`data-toc-style="${styleLevel}"`);
     if (/^bookmark-[\w-]{1,160}$/.test(p.editor?.entry || "")) attributes.push(`data-toc-entry="${esc(p.editor.entry)}"`);
-    const classes = [...(overflowBlank ? ["hwp-overflow-blank"] : []), ...String(p.editor?.class || "").split(/\s+/).filter(value => /^doc-style-toc-(?:title|[1-9]|10)$/.test(value))];
-    if (hanStyle && !inNote && !inPageArea) {
+    const classes = [...(overflowBlank ? ["hwp-overflow-blank"] : []), ...String(p.editor?.class || "").split(/\s+/).filter(value => /^(?:doc-style-toc-(?:title|[1-9]|10)|doc-title|doc-subtitle|paper-kicker|paper-deck)$/.test(value))];
+    if ((hanStyle || p.caption && hanStyle === 0) && !inNote && !inPageArea) {
       classes.push("doc-style-han-" + hanStyle);
       if (hanStyle === 21) classes.push("caption");
     }
@@ -2506,7 +2526,8 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
     }
     if (classes.length) attributes.push(`class="${classes.join(" ")}"`);
     const blockAttrs = attributes.length ? " " + attributes.join(" ") : "";
-    const empty = !html.replace(/<[^>]+>/g, "").replace(/&emsp;/g, "").trim() && !/<img|<sup/.test(html);
+    // 칸이 모두 비어도 표 자체가 내용이다. 아래 캡션이 있는 빈 표도 본문에 남긴다.
+    const empty = !html.replace(/<[^>]+>/g, "").replace(/&emsp;/g, "").trim() && !/<(?:img|sup|table|figure)\b/.test(html);
     let block = "";
     if (!(empty && after.length)) {
       const h = ps.heading || {};
@@ -2517,7 +2538,7 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
         block = `<li${blockAttrs}${style}>${html || "<br>"}</li>`;
       } else {
         // A table or chart inside a <p> splits its paragraph when the browser parses it.
-        const tag = /<table\b|data-mg-chart=|<figure\b/.test(html) ? "div" : "p";
+        const tag = /<table\b|data-mg-chart=|<figure\b/.test(html) ? "div" : quote ? "blockquote" : "p";
         block = `<${tag}${blockAttrs}${style}>${overflowBlank ? "<br>" : html || "<br>"}</${tag}>`;
       }
     }
@@ -2650,7 +2671,7 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
   const normal = doc.styles?.find(style => style?.type === "PARA" && (style.engName === "Normal" || style.name === "바탕글"));
   const normalShape = normal && doc.charShapes[normal.cs], normalFace = normalShape?.face?.h || normalShape?.face?.l;
   const settings = {
-    ...(normalFace ? {font:fontFamily(normalFace,normalShape.bold), fontWeight:normalShape.bold ? 700 : hwpxFont.cutWeight(normalFace) || 400} : {}),
+    ...(normalFace ? {font:fontFamily(normalFace,normalShape.bold,true), fontWeight:normalShape.bold ? 700 : hwpxFont.cutWeight(normalFace) || 400} : {}),
     orientation,
     paper: paper || "custom",
     paperDimensions: { width: sizesMM[0], height: sizesMM[1] },
@@ -2669,7 +2690,8 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
     ...(Object.keys(noteStyles).length ? { noteStyles } : {}),
     headerText: pageAreas.header?.BOTH?.text || "",
     footerText: pageAreas.footer?.BOTH?.text || "",
-    baseSize: Math.round(bodySize / 10) / 10,
+    // 제목이 먼저 나와도 문서의 바탕글 크기를 덮어쓰지 않는다.
+    baseSize: normalShape?.size > 0 ? normalShape.size / 100 : Math.round(bodySize / 10) / 10,
   };
   if ([...(doc.nativeCharts || [])].some(o => !chartsRead.has(o))) chartWarnings.add("지원하지 않는 본문 영역에 원본 차트가 있어요.");
   return { html: html || "<p><br></p>", settings, ...(chartWarnings.size ? {chartCopyReason:[...chartWarnings].join(" ")} : {}) };

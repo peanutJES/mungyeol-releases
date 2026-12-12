@@ -7,6 +7,7 @@
   const transient = ".mg-temp,.mg-ai-draft,.mg-ai-imgwait,.mg-endnotes,.obj-frame,.tbl-grip,.tbl-cell-dot";
   const memoMarker = 'sup.inline-note[data-note-kind="comment"]';
   const memoAnchor = '.doc-style-comment-anchor[data-comment-id]';
+  const inlineImage = /^data:image\/(png|jpeg|gif|webp);base64,[a-z0-9+/=\s]+$/i;
   function cloneMemo(marker) {
     const copy = document.createElement("sup");
     copy.className = "inline-note";
@@ -80,7 +81,7 @@
       clone.dataset.commentId = source.dataset.commentId;
     }
     if (clone.tagName === "A" && !/^(https?:|mailto:|#)/i.test(clone.getAttribute("href") || "")) clone.removeAttribute("href");
-    if (clone.tagName === "IMG" && !/^data:image\/(png|jpeg|gif|webp);base64,/i.test(clone.getAttribute("src") || "")) clone.removeAttribute("src");
+    if (clone.tagName === "IMG" && !inlineImage.test(clone.getAttribute("src") || "")) clone.removeAttribute("src");
     const style = clone.style;
     style.fontFamily = computed.fontFamily;
     style.fontSize = point(computed.fontSize);
@@ -88,6 +89,10 @@
     style.fontStyle = computed.fontStyle;
     style.color = computed.color;
     if (computed.textDecorationLine !== "none") style.textDecoration = computed.textDecorationLine;
+    if (computed.textEmphasisStyle && computed.textEmphasisStyle !== "none") {
+      style.textEmphasisStyle = computed.textEmphasisStyle;
+      style.textEmphasisPosition = computed.textEmphasisPosition;
+    }
     if (computed.whiteSpace === "pre-wrap" || computed.whiteSpace === "pre") style.whiteSpace = computed.whiteSpace;
     if (authorProperty(source, "letterSpacing", boundary) && computed.letterSpacing !== "normal") style.letterSpacing = point(computed.letterSpacing);
     const stretch = authorProperty(source, "fontStretch", boundary);
@@ -408,6 +413,18 @@
     const html = htmlWithNotes(fragment);
     return { text: toPlainText(fragment), html, rtf, ...(memoHtml ? { memoHtml } : {}) };
   }
+  // 클립보드에 표시 값이나 미리 보기만 남는 칸은 원본을 지우지 않는다.
+  function unsafeCut(cell) {
+    if (cell.hasAttribute("data-formula") || cell.querySelector("[data-formula]")) return "계산식은 표시된 값만 복사돼요.";
+    if (cell.querySelector("figure,.mg-eq,.mg-chart,.mg-shape,.inline-chart,.inline-shape,.inline-note,.mm-field,[data-page-field],[data-bookmark],.trk-ins,.trk-del")) return "이 칸에 있는 개체나 필드를 그대로 옮길 수 없어요.";
+    if (cell.querySelector(".locked,table[data-as-char],table[data-hwp-pos]")) return "안쪽 개체의 보호나 배치 정보를 그대로 옮길 수 없어요.";
+    for (const img of cell.querySelectorAll("img")) {
+      if (!inlineImage.test(img.getAttribute("src") || "") || img.style.transform || img.style.float ||
+          img.matches("[data-as-char],[data-hwp-pos],[data-mg-chart],.img-left,.img-center,.img-right")) return "그림의 원본이나 배치 정보를 그대로 옮길 수 없어요.";
+    }
+    return "";
+  }
+  let blockCopied = false;
   function writeSelection(event) {
     if (event.defaultPrevented || !event.clipboardData) return;
     const block = activeCells();
@@ -420,9 +437,11 @@
         MG.toast("보호된 칸은 오려 둘 수 없어요.", "warn");
         return;
       }
-      if (cut && (window.MGReview?.trk?.on || block.cells.some(c => c.querySelector("figure,.mg-eq,.inline-note,.mm-field,[data-page-field],.trk-ins,.trk-del")))) {
-        MG.toast("변경 추적이나 특수 개체가 있는 칸은 오려 두기 대신 복사해 주세요.", "warn");
-        return;
+      if (cut) {
+        for (const cell of block.cells) {
+          const reason = window.MGReview?.trk?.on ? "변경 내용을 추적하고 있어요." : unsafeCut(cell);
+          if (reason) { MG.toast(reason + " 칸을 오려 두지 않았어요.", "warn"); return; }
+        }
       }
     }
     let payload;
@@ -435,6 +454,7 @@
     event.clipboardData.setData("text/plain", payload.text);
     event.clipboardData.setData("text/html", payload.html);
     try { event.clipboardData.setData("text/rtf", payload.rtf); } catch { /* Web hosts may only expose text and HTML. */ }
+    if (block) blockCopied = true;
     if (cut) window.MGTableKeys.clearBlock(block);
     // Chromium commits clipboardData after this event. Write native RTF after that commit.
     setTimeout(async () => {
@@ -477,10 +497,13 @@
     try {
       if (copyNativeMemo(range)) return true;
       if (!live) MG.restoreRange();
-      return document.execCommand("copy");
+      // execCommand의 결과만으로는 취소한 copy 이벤트와 실제 복사를 구별할 수 없다.
+      const block = activeCells(range);
+      blockCopied = false;
+      return document.execCommand("copy") && (!block || blockCopied);
     } finally {
       MG.restoreViewport(viewport);
     }
   }
-  window.MGClipboard = { buildSelection, copySelection, activeCells };
+  window.MGClipboard = { buildSelection, copySelection, activeCells, toPlainText };
 })();

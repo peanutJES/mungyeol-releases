@@ -130,6 +130,7 @@
     const table = tableOf(b.focus);
     const { cells, anchor, focus, part } = b;
     if (readOnly() || locked(table) || cells.some(c => !inEditor(c) || tableOf(c) !== table || locked(c))) return;
+    if (cells.some(c => c.querySelector(".locked"))) { MG.toast("보호된 개체가 들어 있는 칸은 비울 수 없어요.", "warn"); return; }
     const tracked = window.MGReview?.trk?.on;
     const objects = cells.flatMap((cell) => [...cell.querySelectorAll(OBJECTS)]).filter((el) => !objectsInside(el, cells));
     if (tracked && (objects.length || cells.some(c => c.dataset.formula || c.querySelector('[contenteditable="false"]')))) {
