@@ -7,7 +7,13 @@
   if (window.mungyeol) return;
   document.documentElement.classList.add("mg-web");
 
-  const VERSION = "2.6.35";
+  // 터치로 도구 단추를 눌러도 고른 글에 포커스를 남긴다. WebKit의 click은 취소하지 않는다.
+  document.addEventListener("mousedown", event => {
+    const button = event.target.closest("button[data-action],button[data-ai-action],.seg button,button[data-margin],button[data-columns],button[data-margin-step],button.swatch");
+    if (button && !button.closest("dialog,.ai-page .composer-wrap")) event.preventDefault();
+  });
+
+  const VERSION = "2.6.36";
   const MAX_BYTES = 16 * 1024 * 1024;
   const UNPACK_LIMIT = 24 * 1024 * 1024;
   const OPENABLE = ["hwpx", "hwp", "docx", "txt", "md", "mgy", "fwp", "html", "htm"];

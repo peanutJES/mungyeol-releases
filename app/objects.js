@@ -57,7 +57,7 @@
   let wholeTable = null; // 칸을 모두 골라 표 전체가 잡힌 표(그림처럼 손잡이·지우기 단추를 띄운다, 2026-12-06)
   let active = null; // 커서가 들어 있는 표
   let cells = [];
-  let cellAnchor = null, cellFocus = null, cellDrag = null, cellTable = null;
+  let cellAnchor = null, cellFocus = null, cellDrag = null, cellTable = null, cellPart = null;
   let suppressCellClick = false;
   let objectMode = false, objectDrag = null, objectFocus = null, modeTurn = null;
   let objectPicks = [], modeRange = null;
@@ -314,6 +314,7 @@
   function clearCells() {
     cellFocus = null;
     cellAnchor = null;
+    cellPart = null;
     paintCells([]);
     cellDot.hidden = true;
     if (wholeTable) { wholeTable = null; if (!selected) frame.hidden = true; }
@@ -337,10 +338,11 @@
     r.collapse(true);
     MG.selectRange(r);
   }
-  function selectCells(list, anchor, focus, sourceRange = null) {
+  function selectCells(list, anchor, focus, sourceRange = null, part = null) {
     if (selected) clear();
     cellAnchor = list.length ? anchor : null;
     cellFocus = list.length ? focus : null;
+    cellPart = part;
     paintCells(list);
     setActive(tableOf(focus));
     moveCaret(focus, sourceRange);
@@ -353,7 +355,7 @@
     if (!p) return;
     const selected = part === "row" ? grid.slice(p.r, p.r + p.rs).flat()
       : part === "column" ? grid.flatMap(row => row.slice(p.c, p.c + p.cs)) : [cell];
-    selectCells([...new Set(selected.filter(Boolean))], cell, cell);
+    selectCells([...new Set(selected.filter(Boolean))], cell, cell, null, part);
   }
   function tableSelectionItems(cell) {
     if (!inEditor(cell)) return [];
@@ -391,7 +393,7 @@
       return;
     }
     clearCells();
-    cellDrag = cell && !e.shiftKey && !e.altKey ? { cell, pointerId: e.pointerId } : null;
+    cellDrag = cell && !e.shiftKey && !e.altKey ? { cell, pointerId: e.pointerId, x: e.clientX, y: e.clientY } : null;
   }, true);
   editor.addEventListener("click", (e) => {
     if (!suppressCellClick) return;
@@ -405,18 +407,38 @@
     e.stopImmediatePropagation();
   }, true);
 
-  window.addEventListener("pointermove", (e) => {
-    if (!cellDrag || cellDrag.pointerId !== e.pointerId || !(e.buttons & 1)) return;
-    const cell = cellOf(document.elementFromPoint(e.clientX, e.clientY));
+  function extendCellDrag(e) {
     const start = cellDrag.cell;
-    if (!inEditor(start) || !inEditor(cell) || tableOf(start) !== tableOf(cell)) return;
+    if (!inEditor(start)) return;
+    const table = tableOf(start);
+    // 크기 조절점 위에서 놓아도 그 아래의 실제 칸을 찾는다. 중첩 표는 바깥쪽 칸으로 본다.
+    const at = (x, y) => {
+      for (const el of document.elementsFromPoint(x, y)) {
+        const cell = cellOf(el);
+        if (cell && tableOf(cell) === table) return cell;
+      }
+      return null;
+    };
+    let cell = at(e.clientX, e.clientY);
+    if (!cell && cellFocus) {
+      // 블록을 잡은 뒤 테두리 밖으로 조금 벗어나도 그 방향의 끝 칸까지 포함한다.
+      const r = table.getBoundingClientRect();
+      cell = at(Math.max(r.left + 2, Math.min(e.clientX, r.right - 2)), Math.max(r.top + 2, Math.min(e.clientY, r.bottom - 2)));
+    }
+    if (!cell) return;
     if (!cellFocus && start === cell) return;
     e.preventDefault();
     suppressCellClick = true;
     if (cell !== cellFocus) selectCells(cellRectangle(start, cell), start, cell);
+  }
+  window.addEventListener("pointermove", (e) => {
+    if (!cellDrag || cellDrag.pointerId !== e.pointerId || !(e.buttons & 1)) return;
+    extendCellDrag(e);
   }, { capture: true, passive: false });
   const endCellDrag = (e) => {
     if (cellDrag?.pointerId !== e.pointerId) return;
+    // 빠른 드래그는 마지막 이동 이벤트를 건너뛸 수 있어 손을 뗀 좌표로 범위를 확정한다.
+    if (e.type === "pointerup" && (cellFocus || Math.hypot(e.clientX - cellDrag.x, e.clientY - cellDrag.y) >= 4)) extendCellDrag(e);
     cellDrag = null;
     if (cellFocus) {
       moveCaret(cellFocus);
@@ -901,6 +923,6 @@
     requestAnimationFrame(place);
   }
   // 셀 블록 글쇠(table-keys.js)가 F5 단계·방향키 넓히기·내용 지우기에 쓴다
-  const cellBlock = () => (cellFocus && inEditor(cellFocus) ? { anchor: cellAnchor, focus: cellFocus, cells: cells.filter(inEditor) } : null);
+  const cellBlock = () => (cellFocus && inEditor(cellFocus) ? { anchor: cellAnchor, focus: cellFocus, cells: cells.filter(inEditor), part: cellPart } : null);
   window.MGObjects = { select, clear, confirmRemove, selectedCells, fontSelection, setCellFont, tableSelectionItems, toggleObjectMode, isAsChar, toggleAsChar, get objectMode() { return objectMode; }, get selected() { return selected; }, get frameTable() { return selected?.tagName === "TABLE" ? selected : wholeTable; }, place, selectCells, clearCells, cellRectangle, cellBlock };
 })();

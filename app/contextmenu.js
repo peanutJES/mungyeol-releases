@@ -198,9 +198,118 @@
   // 표지는 편집할 수 없는 조각이라 커서가 그 안으로 들어가 글이 표지와 함께 지워지는 일이 없다
   function marker() { const m = document.createElement("span"); m.className = "mg-temp mg-pmark"; m.contentEditable = "false"; m.textContent = MARK; return m; }
   function placeCaretAfter(node) { const r = document.createRange(); r.setStartAfter(node); r.collapse(true); MG.selectRange(r); }
+  const cellAt = node => (node?.nodeType === 1 ? node : node?.parentElement)?.closest("td,th");
+  // 붙이는 표는 먼저 전부 대조한다. 중간에 표 끝이나 다른 모양의 병합 칸을 만나도 일부만 바꾸지 않는다.
+  function pasteCells(clip, mode) {
+    const range = MG.activeRange() || MG.ui.lastRange;
+    const start = cellAt(range?.startContainer);
+    if (!start || !editor.contains(start)) return false;
+    const block = window.MGClipboard?.activeCells(range);
+    const end = cellAt(range.endContainer);
+    const warn = message => { MG.toast(message, "warn"); return true; };
+    if (end && start !== end && start.closest("table") === end.closest("table")) {
+      return warn("여러 칸에 붙이려면 칸을 드래그하거나 F5로 골라 주세요.");
+    }
+    const text = cleanText(clip.text);
+    const rich = mode === "rich" && clip.html;
+    const hasTable = rich && /<table\b/i.test(clip.html);
+    if (!block && !hasTable && !text.includes("\t")) return false;
+    // preparePaste에서 클립보드 HTML의 실행 코드와 외부 리소스를 거른 뒤에만 칸을 추출한다.
+    const root = document.createElement("div");
+    if (rich) root.innerHTML = preparePaste(clip.html, { inline: true, destFamily: getComputedStyle(start).fontFamily });
+    let source = root.querySelector("table");
+    if (source) {
+      const rest = root.cloneNode(true);
+      rest.querySelector("table").remove();
+      if (contentful(rest)) return block ? warn("표와 본문을 따로 복사해 주세요.") : false;
+    } else if (text.includes("\t") || (block?.cells.length > 1 && text.includes("\n") && !rich)) {
+      const rows = text.replace(/\n$/, "").split("\n").map(line => line.split("\t"));
+      if ((rows[0].length > 1 || rows.length === block?.cells.length) && rows.every(row => row.length === rows[0].length)) {
+        source = document.createElement("table");
+        for (const row of rows) {
+          const tr = source.insertRow();
+          for (const value of row) tr.insertCell().textContent = value;
+        }
+      }
+    }
+    if (!source && !block) return false; // 글자 선택·커서 자리는 아래의 일반 붙이기 경로로
+    if (window.MGReview?.trk?.on) return warn("변경 추적 중에는 칸 안에서 글자를 선택해 붙여 주세요.");
+    const selected = block && new Set(block.cells);
+    const writes = new Map();
+    if (!source || (source.rows.length === 1 && source.rows[0].cells.length === 1)) {
+      let content = source?.rows[0].cells[0] || root;
+      if (!source && !contentful(content)) {
+        if (!text) return warn("클립보드에 붙일 내용이 없어요.");
+        content = document.createElement("div");
+        content.innerHTML = esc(text).replace(/\n/g, "<br>");
+      }
+      for (const c of selected || [start]) writes.set(c, content);
+    } else {
+      const target = window.MGTableResize.gridOf(start.closest("table"));
+      const origin = target.positions.get(start);
+      if (!origin) return warn("붙일 칸을 다시 골라 주세요.");
+      let top = origin.r, left = origin.c;
+      for (const c of selected || []) {
+        const p = target.positions.get(c);
+        if (!p) return warn("한 표 안에서 칸을 골라 주세요.");
+        top = Math.min(top, p.r); left = Math.min(left, p.c);
+      }
+      const mismatch = () => warn("붙일 칸이 부족하거나 병합 모양이 달라요. 같은 크기와 모양의 범위를 골라 주세요.");
+      if (!source.rows.length || source.rows.length > target.rows.length - top) return mismatch();
+      let area = 0;
+      for (const row of source.rows) for (const c of row.cells) {
+        area += Math.min(c.rowSpan || source.rows.length, source.rows.length) * c.colSpan;
+        if (area > target.count * target.rows.length) return mismatch();
+      }
+      const src = window.MGTableResize.gridOf(source);
+      for (const [from, p] of src.positions) {
+        const to = target.grid[top + p.r]?.[left + p.c];
+        const q = target.positions.get(to);
+        if (!q || q.r !== top + p.r || q.c !== left + p.c || p.rs !== q.rs || p.cs !== q.cs ||
+            (selected?.size > 1 && !selected.has(to))) return mismatch();
+        writes.set(to, from);
+      }
+      if (!writes.size || (selected?.size > 1 && selected.size !== writes.size)) return mismatch();
+    }
+    const cells = [...writes.keys()];
+    if (MG.doc.settings.readOnly || cells.some(c => c.closest(".locked,[contenteditable=false]"))) return warn("보호된 칸에는 붙일 수 없어요.");
+    const apply = () => {
+      if (!cells.every(c => editor.contains(c))) return;
+      for (const [cell, from] of writes) {
+        window.MGTableKeys.emptyCell(cell);
+        if (!from.textContent && !from.querySelector("img,table,figure,hr,.mg-eq,br")) continue;
+        // 칸의 너비·테두리·배경, 맞춰 붙일 때 첫 문단의 모양도 그대로 둔다.
+        const shell = cell.firstElementChild;
+        const dest = shell && shell.tagName !== "BR" && !from.querySelector("p,div,h1,h2,h3,h4,h5,h6,ul,ol,table,blockquote,figure") ? shell : cell;
+        const content = from.cloneNode(true);
+        if (content.matches("td,th") && !content.querySelector("p,div,table") && content.textContent) {
+          const span = document.createElement("span");
+          for (const prop of CHAR_PROPS) {
+            const value = content.style.getPropertyValue(prop);
+            if (value) span.style.setProperty(prop, value);
+          }
+          if (span.style.length) { span.append(...content.childNodes); content.append(span); }
+        }
+        dest.replaceChildren(...content.childNodes);
+      }
+      window.MGFormula?.recalcAll();
+      if (block && block.cells.length === cells.length) {
+        window.MGObjects.selectCells(cells, block.anchor, block.focus, null, block.part);
+      } else if (block) window.MGObjects.selectCells(cells, cells[0], cells.at(-1));
+      else {
+        const r = document.createRange();
+        r.selectNodeContents(start); r.collapse(false); MG.selectRange(r);
+      }
+    };
+    const objects = cells.flatMap(cell => [...cell.querySelectorAll("img,table,.mg-chart,.mg-shape,.mg-eq,sup.inline-note")]);
+    if (objects.length) window.MGObjects.confirmRemove(objects, { title: "고른 칸의 개체도 지우고 붙일까요?", run: apply });
+    else { MG.record(); apply(); MG.commit(); }
+    return true;
+  }
   function doPaste(clip, mode, { replace = null } = {}) {
     if (mode === "match" && !cleanText(clip.text)) { MG.toast("클립보드에 붙일 글이 없어요.", "warn"); return null; }
     if (mode === "rich" && !clip.html && !clip.text) { MG.toast("클립보드에 붙일 것이 없어요.", "warn"); return null; }
+    if (!replace && pasteCells(clip, mode)) return null;
     if (window.MGNotes?.guardMutation(() => doPaste(clip, mode, { replace }), { range: replace || MG.activeRange() || MG.ui.lastRange })) return null;
     MG.record();
     if (replace) { MG.selectRange(replace); document.execCommand("delete"); }
@@ -223,7 +332,7 @@
     }
     placeCaretAfter(start);
     const block = MG.getBlock(start);
-    const inline = !!block && /\S/.test(block.textContent.replace(new RegExp(MARK, "g"), ""));
+    const inline = !!cellAt(start) || (!!block && /\S/.test(block.textContent.replace(new RegExp(MARK, "g"), "")));
     const destFamily = getComputedStyle(start.parentElement || editor).fontFamily;
     if (mode === "match") insertMatched(cleanText(clip.text)); else { insertRich(clip, { inline, destFamily, dest: start }); MG.settleAdopted?.(); }
     const end = marker();
@@ -380,7 +489,10 @@
       try { doPaste(clip, mode); } finally { busyPaste = false; }
     } catch { MG.toast("붙이기는 Ctrl+V를 눌러 주세요.", "warn"); }
   }
-  const pasteMatch = (text) => { busyPaste = true; try { return doPaste({ html: "", text }, "match"); } finally { busyPaste = false; } };
+  const pasteMatch = (text) => {
+    if (text === undefined) return pasteFromClipboard("match");
+    busyPaste = true; try { return doPaste({ html: "", text }, "match"); } finally { busyPaste = false; }
+  };
 
   // ---------------------------------------------------------------- 메뉴 그리기
   const root = document.createElement("div");
@@ -672,8 +784,11 @@
     if (issue) items.push(...spellItems(issue), "-");
     if (link) items.push(...linkItems(link), "-");
     if (obj) items.push(...objectItems(obj), "-");
+    if (hasSel && !obj && !window.MGClipboard.activeCells()) items.push(
+      { label: "문장 다듬기", icon: "wand", run: () => MG.polishSelection() }
+    );
     if (hasSel) items.push(
-      { label: "오려 두기", key: "X", icon: "cut", shortcut: "Ctrl+X", run: () => { MG.restoreRange(); document.execCommand("cut"); MG.commit(); } },
+      { label: "오려 두기", key: "X", icon: "cut", shortcut: "Ctrl+X", run: () => tool("edit", "cut").run() },
       { label: "복사하기", key: "O", icon: "copy", shortcut: "Ctrl+C", keep: true, run: () => tool("edit", "copy").run() }
     );
     items.push(
@@ -684,7 +799,11 @@
       { label: "인쇄", key: "R", icon: "print", shortcut: "Alt+P", run: () => MG.printDoc() },
       "-",
     );
-    if (table) items.push({ title: "표" }, ...tableItems(table), "-");
+    if (table) {
+      items.push({ title: "표" });
+      if (window.MGClipboard.activeCells()) items.push({ label: "고른 칸 내용 지우기", icon: "trash", shortcut: "Delete", run: () => window.MGTableKeys.clearBlock() });
+      items.push(...tableItems(table), "-");
+    }
     items.push(
       { label: "글자 모양", key: "L", icon: "charShape", shortcut: "Alt+L", run: (a) => tool("edit", "charshape")?.run(a) },
       { label: "문단 모양", key: "M", icon: "paraShape", shortcut: "Alt+T", run: (a) => tool("edit", "parashape")?.run(a) },
@@ -738,6 +857,9 @@
     const sel = window.getSelection();
     let r = sel.rangeCount ? sel.getRangeAt(0) : null;
     const caret = document.caretRangeFromPoint(x, y);
+    const block = window.MGClipboard.activeCells();
+    if (block?.cells.includes(cellAt(target))) keepSelection = true;
+    else if (block && !keepSelection && target) window.MGObjects.clearCells();
     const obj = target?.closest?.("img, .mg-shape, .mg-chart");
     if (obj && editor.contains(obj)) {
       if (obj.tagName === "IMG") R()?.selectImage?.(obj); else window.MGObjects?.select(obj);
@@ -748,15 +870,19 @@
     }
     MG.rememberRange();
     r = MG.activeRange() || r;
-    const hasSel = !!(r && !r.collapsed && r.toString().trim());
+    const hasSel = !!window.MGClipboard.activeCells() || !!(r && !r.collapsed && r.toString().trim());
     const issue = caret && (MG.proofIssues?.() || []).find(({ range }) => { try { return range.isPointInRange(caret.startContainer, caret.startOffset); } catch { return false; } });
     const link = target?.closest?.("a[href]");
     const table = (r && (r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement)?.closest?.("td,th")) || target?.closest?.("td,th");
     open(build({ issue, spell, link: link && editor.contains(link) ? link : null, table: table && editor.contains(table) ? table : null, obj: obj && editor.contains(obj) ? obj : null, hasSel }), x, y);
   }
+  // 선택한 칸 위에서 보조 단추를 누르면 브라우저가 먼저 낱말로 선택을 바꾸지 않도록 한다.
+  editor.addEventListener("mousedown", e => {
+    if (e.button === 2 && window.MGClipboard.activeCells()?.cells.includes(cellAt(e.target))) e.preventDefault();
+  }, true);
   editor.addEventListener("contextmenu", (e) => {
     if (e.defaultPrevented || e.target.closest?.("input, textarea")) return;
-    const osSpell = !!(MG.host.spell && editor.spellcheck && e.clientX && !e.target.closest?.("img, .mg-shape, .mg-chart"));
+    const osSpell = !!(MG.host.spell && editor.spellcheck && e.clientX && !window.MGClipboard.activeCells() && !e.target.closest?.("img, .mg-shape, .mg-chart"));
     if (!osSpell) e.preventDefault();
     e.stopImmediatePropagation();
     const selection = window.getSelection();
@@ -838,5 +964,5 @@
     ]);
   });
 
-  window.MGContext = { open: openAt, close, pasteMatch, lookup, preparePaste, fixSpaceBoxes };
+  window.MGContext = { open: openAt, close, pasteMatch, pasteFromClipboard, lookup, preparePaste, fixSpaceBoxes };
 })();

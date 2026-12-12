@@ -464,15 +464,19 @@
     }
     for (const p of kids(find(x, "paraProperties"), "paraPr")) {
       const al = kid(p, "align") || { a: {} };
-      // 여백·줄 간격: hp:switch 안이면 hp:case(한글 2016 이후 단위)를 먼저, 없으면 hp:default, 그것도 없으면 바로 아래
-      const sw = kid(p, "switch");
-      const current = sw && kids(sw, "case").find((c) => /HwpUnitChar$/i.test(c.a["required-namespace"] || ""));
-      const old = sw && kid(sw, "default");
-      const mgNow = current && kid(current, "margin"), mgOld = old && kid(old, "margin");
-      const mg = mgNow || mgOld || kid(p, "margin") || { c: [] };
-      const ls = (current && kid(current, "lineSpacing")) || (old && kid(old, "lineSpacing")) || kid(p, "lineSpacing") || kid(mg, "lineSpacing") || { a: {} };
+      // 한글은 개요 8~10의 머리 수준과 문단 여백에 각각 다른 hp:switch를 쓴다.
+      // 첫 switch만 읽으면 들여쓰기와 머리 수준이 함께 사라진다.
+      const switches = kids(p, "switch");
+      const cases = switches.flatMap(s => kids(s, "case"));
+      const defaults = switches.map(s => kid(s, "default"));
+      const current = cases.find(c => /HwpUnitChar$/i.test(c.a["required-namespace"] || ""));
+      const old = defaults.find(d => kid(d, "margin") || kid(d, "lineSpacing"));
+      const mgOld = kid(old, "margin");
+      const mg = kid(current, "margin") || mgOld || kid(p, "margin") || { c: [] };
+      const ls = kid(current, "lineSpacing") || kid(old, "lineSpacing") || kid(p, "lineSpacing") || kid(mg, "lineSpacing") || { a: {} };
       const mv = (n) => num((kid(mg, n) || { a: {} }).a.value) / (mg === mgOld ? 2 : 1);
-      const hd = kid(p, "heading") || { a: {} };
+      const headingCase = cases.find(c => /\/paragraph$/i.test(c.a["required-namespace"] || "") && kid(c, "heading"));
+      const hd = kid(headingCase, "heading") || kid(p, "heading") || kid(defaults.find(d => kid(d, "heading")), "heading") || { a: {} };
       const bs = kid(p, "breakSetting") || { a: {} };
       doc.paraShapes[num(p.a.id)] = {
         align: al.a.horizontal || "JUSTIFY",
@@ -564,7 +568,7 @@
               continue;
             } else if (cc.n === "autoNum") {
               const a = kid(cc, "autoNumFormat")?.a || {};
-              items.push({ k: "obj", obj: { type: "autonum", kind: cc.a.numType || "PAGE", format: a.type, prefix: a.prefixChar, suffix: a.suffixChar }, cs });
+              items.push({ k: "obj", obj: { type: "autonum", kind: cc.a.numType || "PAGE", number: num(cc.a.num, 1), format: a.type, prefix: a.prefixChar, suffix: a.suffixChar }, cs });
               continue;
             } else if (cc.n === "newNum" && cc.a.numType === "PAGE") para.pageStart = num(cc.a.num, 1);
             else if (cc.n === "pageHiding") para.pageVisibility = { header: cc.a.hideHeader === "1", footer: cc.a.hideFooter === "1", number: cc.a.hidePageNum === "1" };
@@ -609,8 +613,19 @@
             } else if (cc.n === "fieldBegin" || cc.n === "pageHiding" || cc.n === "newNum" || cc.n === "pageNumCtrl" || cc.n === "indexmark" || cc.n === "hiddenComment") { /* 아래에서 8칸 */ }
             items.push({ k: "ctrl", cs });
           }
-        } else if (c.n === "tbl") items.push({ k: "obj", obj: hwpxTable(c, doc, section), cs });
-        else if (c.n === "pic") items.push({ k: "obj", obj: hwpxPic(c), cs });
+        } else if (c.n === "tbl" || c.n === "pic") {
+          const obj = c.n === "tbl" ? hwpxTable(c, doc, section) : hwpxPic(c);
+          const cap = kid(c, "caption");
+          if (cap) {
+            const { side, gap, width, lastWidth, fullSz } = cap.a;
+            obj.caption = kids(kid(cap, "subList"), "p").map((q, index) => {
+              const part = hwpxPara(q, doc, section);
+              part.caption = { kind: c.n, side, gap, width, lastWidth, fullSz, index };
+              return part;
+            });
+          }
+          items.push({ k: "obj", obj, cs });
+        }
         else if (c.n === "rect" || c.n === "ellipse" || c.n === "container" || c.n === "line" || c.n === "polygon" || c.n === "arc" || c.n === "curve" || c.n === "connectLine") items.push({ k: "obj", obj: hwpxShape(c, doc, section), cs });
         // 수식: 자리(크기)는 그대로 두고 한글 수식 스크립트를 함께 넘긴다(docs.js가 문결 수식으로 바꾼다)
         else if (c.n === "equation") items.push({ k: "obj", obj: Object.assign(hwpxBox(c, "skip"), { eq: textOf(kid(c, "script")), eqSize: num(c.a.baseUnit) / 100, eqColor: hexColor(c.a.textColor) }), cs });

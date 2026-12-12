@@ -138,6 +138,11 @@
     const output = document.createElement("div");
     if (root !== boundary && (blocks.has(root.tagName) || /^(TABLE|TD|TH)$/.test(root.tagName))) {
       const cell = /^(TD|TH)$/.test(root.tagName);
+      // 칸 안 여러 문단을 다시 p로 감싸면 HTML을 읽는 순간 빈 문단이 덧붙는다.
+      if (cell && fragment.querySelector?.("p,div,h1,h2,h3,h4,h5,h6,ul,ol,table,blockquote")) {
+        output.append(fragment);
+        return output;
+      }
       const wrapper = cell ? document.createElement("p") : clone.cloneNode(false);
       if (cell) {
         for (const property of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "color", "letterSpacing", "textDecoration", "fontStretch", "textAlign"]) wrapper.style[property] = clone.style[property];
@@ -338,12 +343,51 @@
     const text = children(container).replace(/\n$/, "");
     return notes.length ? text + "\n\n" + notes.join("\n") : text;
   }
+  // F5·드래그로 고른 칸은 DOM 선택이 아니라 마지막 칸에 접힌 커서와 별도 블록으로 관리된다.
+  function activeCells(range = MG.activeRange()) {
+    const b = window.MGObjects?.cellBlock();
+    return b?.cells.length && range?.collapsed && b.focus.contains(range.startContainer) ? b : null;
+  }
+  function cellFragment({ cells, focus }) {
+    const { positions } = window.MGTableResize.gridOf(focus.closest("table"));
+    const selected = new Set(cells);
+    let top = Infinity, left = Infinity, bottom = 0, right = 0, area = 0;
+    for (const cell of selected) {
+      const p = positions.get(cell);
+      if (!p) return null;
+      top = Math.min(top, p.r); left = Math.min(left, p.c);
+      bottom = Math.max(bottom, p.r + p.rs); right = Math.max(right, p.c + p.cs);
+      area += p.rs * p.cs;
+    }
+    // 흩어진 블록을 빈칸으로 메우면 나중에 붙이는 곳의 선택하지 않은 내용까지 지워진다.
+    if (area !== (bottom - top) * (right - left)) return null;
+    const output = document.createElement("div");
+    const table = document.createElement("table");
+    const body = table.createTBody();
+    for (let r = top; r < bottom; r++) body.insertRow();
+    for (const [cell, p] of positions) {
+      if (!selected.has(cell)) continue;
+      const clone = cell.cloneNode(true);
+      prepareClone(cell, clone, MG.editor);
+      if (cell.rowSpan !== p.rs) clone.rowSpan = p.rs;
+      body.rows[p.r - top].append(clone);
+    }
+    output.append(table);
+    return output;
+  }
   function buildSelection(range = window.getSelection()?.rangeCount ? window.getSelection().getRangeAt(0) : null) {
+    const block = activeCells(range);
+    if (block) {
+      const table = cellFragment(block);
+      return table && fragmentPayload(table, MG.editor);
+    }
     if (!range || range.collapsed) return null;
     const note = window.MGNotes?.selection({ remembered: false });
     const boundary = MG.editor.contains(range.commonAncestorContainer) ? MG.editor : note?.host;
     if (!boundary || !boundary.contains(range.startContainer) || !boundary.contains(range.endContainer)) return null;
-    const fragment = selectionFragment(range, boundary);
+    return fragmentPayload(selectionFragment(range, boundary), boundary);
+  }
+  function fragmentPayload(fragment, boundary) {
     const memos = collectMemos(fragment, boundary);
     const rtf = toRTF(fragment, memos);
     let memoHtml;
@@ -364,15 +408,34 @@
     const html = htmlWithNotes(fragment);
     return { text: toPlainText(fragment), html, rtf, ...(memoHtml ? { memoHtml } : {}) };
   }
-  document.addEventListener("copy", event => {
+  function writeSelection(event) {
     if (event.defaultPrevented || !event.clipboardData) return;
+    const block = activeCells();
+    const cut = event.type === "cut";
+    if (cut && !block) return; // 글자만 고른 오려 두기는 브라우저의 편집 동작을 따른다.
+    if (block) {
+      if (!MG.editor.contains(event.target) && event.target !== document.body) return;
+      event.preventDefault();
+      if (cut && (MG.doc.settings.readOnly || block.cells.some(c => c.closest(".locked,[contenteditable=false]")))) {
+        MG.toast("보호된 칸은 오려 둘 수 없어요.", "warn");
+        return;
+      }
+      if (cut && (window.MGReview?.trk?.on || block.cells.some(c => c.querySelector("figure,.mg-eq,.inline-note,.mm-field,[data-page-field],.trk-ins,.trk-del")))) {
+        MG.toast("변경 추적이나 특수 개체가 있는 칸은 오려 두기 대신 복사해 주세요.", "warn");
+        return;
+      }
+    }
     let payload;
-    try { payload = buildSelection(); } catch { return; }
-    if (!payload) return;
+    try { payload = buildSelection(); } catch (error) { if (block) MG.report(error); return; }
+    if (!payload) {
+      if (block) MG.toast("복사할 칸을 빈틈없이 직사각형으로 골라 주세요.", "warn");
+      return;
+    }
     event.preventDefault();
     event.clipboardData.setData("text/plain", payload.text);
     event.clipboardData.setData("text/html", payload.html);
     try { event.clipboardData.setData("text/rtf", payload.rtf); } catch { /* Web hosts may only expose text and HTML. */ }
+    if (cut) window.MGTableKeys.clearBlock(block);
     // Chromium commits clipboardData after this event. Write native RTF after that commit.
     setTimeout(async () => {
       try {
@@ -382,7 +445,9 @@
         if (payload.memoHtml && MG.host.platform === "win") MG.toast("메모 복사에 실패했습니다. 다시 복사해 주세요.", "warn");
       }
     }, 0);
-  }, true);
+  }
+  document.addEventListener("copy", writeSelection, true);
+  document.addEventListener("cut", writeSelection, true);
   // Hancom reads Hwp Native as soon as the next application receives Paste.
   // Complete that atomic write before returning from the Windows copy command.
   function copyNativeMemo(range) {
@@ -407,7 +472,7 @@
     // can move the active end by several pages. Keep the browser's selection.
     const live = window.MGNotes?.selection({ remembered: false })?.range || MG.activeRange();
     const range = live || MG.ui.lastRange;
-    if (!range || range.collapsed || !range.commonAncestorContainer.isConnected) return false;
+    if (!range || (range.collapsed && !activeCells(range)) || !range.commonAncestorContainer.isConnected) return false;
     const viewport = MG.captureViewport();
     try {
       if (copyNativeMemo(range)) return true;
@@ -417,5 +482,5 @@
       MG.restoreViewport(viewport);
     }
   }
-  window.MGClipboard = { buildSelection, copySelection };
+  window.MGClipboard = { buildSelection, copySelection, activeCells };
 })();

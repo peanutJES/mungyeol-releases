@@ -764,12 +764,12 @@ input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
 .selbar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center; width: max-content; gap: 1px; padding: 4px; border-radius: 22px;
   transform-origin: 50% 100%;
-  animation: selbar-in 0.42s var(--spring) both;
+  animation: selbar-in 0.12s ease-out both;
 }
 .selbar.below { transform-origin: 50% 0; }
 .selbar.gliding { transition: left 0.16s var(--ease), top 0.16s var(--ease); }
 @media (prefers-reduced-motion: reduce) { .selbar.gliding { transition: none; } }
-@keyframes selbar-in { from { opacity: 0; transform: translateY(6px) scale(0.86); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
+@keyframes selbar-in { from { opacity: 0; } to { opacity: 1; } }
 .selbar button {
   height: 34px; min-width: 34px; padding: 0 8px; border: 0; border-radius: 17px; background: transparent; color: var(--text);
   display: inline-flex; align-items: center; justify-content: center; gap: 5px; font-size: 12.5px; font-weight: 600;
@@ -800,6 +800,23 @@ input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
 .selbar .sep { width: 0.5px; height: 20px; margin: 0 4px; background: var(--line-strong); }
 .selbar .ai-btn { color: var(--accent); padding: 0 12px 0 10px; }
 .selbar .ai-btn:hover { background: var(--accent-soft); }
+.selbar button.selbar-polish, .ai-polish-selection {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px;
+  padding: 0 12px; color: #fff; background: #0071e3; border: 0; border-radius: 18px;
+  font: 600 13px/1.25 var(--ui); white-space: nowrap; touch-action: manipulation;
+}
+.selbar button.selbar-polish:hover, .ai-polish-selection:hover { background: #0064ca; }
+.selbar button.selbar-polish:active, .ai-polish-selection:active { transform: none; background: #005dbb; }
+.ai-polish-selection { flex: none; margin: 6px 16px; min-height: 42px; border-radius: 11px; }
+.ai-polish-selection small { margin-inline-start: auto; font: 500 12px/1.2 var(--ui); }
+.ai-polish-selection .ic { width: 17px; height: 17px; }
+.selbar [data-action="menu-ai-selection"] { white-space: nowrap; }
+@media (pointer: coarse) {
+  .selbar button.selbar-polish, .ai-polish-selection { min-height: 44px; }
+}
+@media (max-height: 480px) {
+  .ai-polish-selection { min-height: 34px; margin-block: 2px; }
+}
 /* 2.6.29: 고른 글의 글꼴·크기 칸. 좁은 창에서는 빠진다(no-type) */
 .selbar-type { flex-wrap: nowrap; gap: 4px; padding-inline: 2px 6px; margin-inline-end: 3px; border-inline-end: 1px solid var(--line-strong); }
 .selbar.no-type .selbar-type { display: none; }

@@ -537,14 +537,32 @@
     sheetForm().querySelectorAll("[data-bm]").forEach((x) => (x.onclick = () => { const m = marks[Number(x.dataset.bm)]; MG.closeSheet().then(() => { m.scrollIntoView({ block: "center", behavior: "smooth" }); const r = document.createRange(); r.setStartAfter(m); r.collapse(true); MG.selectRange(r); flash(MG.getBlock(m)); }); }));
   }
   function captionAdd() {
-    const target = selObj || currentTable();
+    const target = selImg || currentTable();
+    if (doc.settings.readOnly || target?.closest(".locked") || (target && !editor.contains(target))) return;
     const kind = target?.tagName === "IMG" ? "그림" : target ? "표" : null;
-    if (!target) { MG.insertHTML('<p class="caption">캡션</p>'); return; }
-    const n = [...editor.querySelectorAll(".caption")].filter((c) => c.textContent.startsWith(kind)).length + 1;
-    const block = target.tagName === "IMG" ? (MG.getBlock(target) || target) : target;
     const p = document.createElement("p");
-    p.className = "caption";
-    p.textContent = `${kind} ${n}. `;
+    MG.styleParagraph(p, MG.STYLES.find(st => st.id === "caption"));
+    if (!target) { p.textContent = "캡션"; MG.insertHTML(p.outerHTML); return; }
+    const n = [...editor.querySelectorAll(".caption")].filter(c => c.textContent.trimStart().startsWith(kind)).length + 1;
+    const block = target.tagName === "IMG" ? (target.closest("p,h1,h2,h3,h4,h5,h6,blockquote") || target) : target;
+    const existing = block.nextElementSibling;
+    if (existing?.matches(".doc-style-object-caption") && /"side":"BOTTOM"/.test(existing.dataset.hwpCaption || "")) {
+      if (selImg) selectImage(null);
+      window.MGObjects?.clear();
+      window.MGObjects?.clearCells();
+      const r = new Range(); r.selectNodeContents(existing); r.collapse(false); MG.selectRange(r, true);
+      return;
+    }
+    if (selImg) selectImage(null);
+    window.MGObjects?.clear();
+    window.MGObjects?.clearCells();
+    MG.record();
+    p.classList.add("doc-style-object-caption");
+    p.dataset.hwpCaption = JSON.stringify({ kind: kind === "그림" ? "pic" : "tbl", side: "BOTTOM", index: 0 });
+    const num = document.createElement("span");
+    num.dataset.hwpCaption = JSON.stringify({ kind: kind === "그림" ? "PICTURE" : "TABLE", number: n, format: "DIGIT" });
+    num.textContent = String(n);
+    p.append(kind + " ", num, ". ");
     block.after(p);
     const r = document.createRange(); r.selectNodeContents(p); r.collapse(false); MG.selectRange(r);
     flash(p); MG.commit();
@@ -675,8 +693,8 @@
   function editColumns(table, index, op) {
     const cols = [...table.querySelectorAll(":scope > colgroup > col, :scope > col")];
     if (!cols.length && op !== "split") return;
-    const { tracks } = window.MGTableResize.snapshot(table);
-    if (op === "colDel") tracks.splice(index, 1);
+    let { tracks } = window.MGTableResize.snapshot(table);
+    if (op === "colDel") tracks = tracks.filter((_, i) => !index.has(i));
     else if (op === "split") tracks.splice(index, 1, tracks[index] / 2, tracks[index] / 2);
     else tracks.splice(index, 0, tracks[op === "colRight" ? index - 1 : index]);
     const total = tracks.reduce((a, b) => a + b, 0);
@@ -689,6 +707,24 @@
     }
     for (const el of table.querySelectorAll(":scope > colgroup, :scope > col")) el.remove();
     table.insertBefore(group, [...table.children].find(el => el.tagName !== "CAPTION") || null);
+  }
+  function deletionBands(table, positions, cell, rowMode) {
+    const block = window.MGObjects.cellBlock(), pos = positions.get(cell);
+    if (!block || block.focus.closest("table") !== table) return new Set([rowMode ? pos.r : pos.c]);
+    const { cells, anchor, focus, part } = block;
+    const picked = new Set(cells);
+    // 병합된 칸이 드래그 영역 중간에 일부 걸쳐도 고르지 않은 줄·칸까지 없애지 않는다.
+    if (part === (rowMode ? "row" : "column") || anchor !== focus) {
+      const rect = window.MGObjects.cellRectangle(anchor, focus);
+      if (part || (rect.length === picked.size && rect.every(c => picked.has(c)))) {
+        const a = positions.get(anchor), b = positions.get(focus);
+        const start = rowMode ? Math.min(a.r, b.r) : Math.min(a.c, b.c);
+        const end = rowMode ? Math.max(a.r + a.rs, b.r + b.rs) : Math.max(a.c + a.cs, b.c + b.cs);
+        return new Set(Array.from({ length: end - start }, (_, i) => start + i));
+      }
+    }
+    const bands = window.MGTableResize.indices({ positions }, cells);
+    return new Set(rowMode ? bands.rows : bands.columns);
   }
   function tableOp(op) {
     const table = window.MGObjects?.selected?.tagName === "TABLE" ? window.MGObjects.selected : currentTable();
@@ -705,6 +741,11 @@
     // 세로로 합쳐진 칸은 현재 줄의 DOM에 없으므로, 원래 이 줄에서 시작하는 첫 오른쪽 칸을 찾는다.
     const rightOf = (row, col) => [...row.cells].find(c => positions.get(c)?.c >= col) || null;
     let addedRow;
+    if (op === "cellClear") {
+      const block = window.MGObjects.cellBlock();
+      window.MGTableKeys.clearBlock(block || { cells: [cell], anchor: cell, focus: cell });
+      return;
+    }
     if (op === "rowAbove" || op === "rowBelow") {
       const at = op === "rowAbove" ? pos.r : pos.r + pos.rs;
       const row = document.createElement("tr");
@@ -736,29 +777,36 @@
         row.insertBefore(x, rightOf(row, at));
         flash(x);
       }
-    } else if (op === "rowDel") {
-      if (rows.length <= 1) table.remove();
-      else {
-        const next = rows[pos.r + 1];
-        for (const ref of new Set(grid[pos.r])) {
-          const p = positions.get(ref);
-          if (!p || p.rs === 1) continue;
-          ref.rowSpan = p.rs - 1;
-          // 병합의 시작 줄을 지워도 남은 줄에는 원래 칸과 내용이 있어야 한다.
-          if (p.r === pos.r) next.insertBefore(ref, rightOf(next, p.c));
-        }
-        rows[pos.r].remove();
-        focusCell((next || rows[pos.r - 1]).cells[0]);
+    } else if (op === "rowDel" || op === "colDel") {
+      const rowMode = op === "rowDel", count = rowMode ? rows.length : cols;
+      const removed = deletionBands(table, positions, cell, rowMode);
+      if (removed.size === count) {
+        window.MGObjects.confirmRemove([table], { title: rowMode ? "모든 줄을 지우면 표도 사라져요. 표를 지울까요?" : "모든 열을 지우면 표도 사라져요. 표를 지울까요?" });
+        return;
       }
-    } else if (op === "colDel") {
-      if (cols <= 1) table.remove();
-      else {
-        editColumns(table, pos.c, op);
-        for (const k of new Set(grid.map(row => row[pos.c]).filter(Boolean))) {
-          if (k.colSpan > 1) k.colSpan--; else k.remove();
+      window.MGObjects.clearCells();
+      if (!rowMode) editColumns(table, removed, op);
+      for (const [ref, p] of positions) {
+        const start = rowMode ? p.r : p.c, span = rowMode ? p.rs : p.cs;
+        let first, kept = 0;
+        for (let i = start; i < start + span; i++) {
+          if (removed.has(i)) continue;
+          first ??= i;
+          kept++;
         }
-        focusCell(window.MGTableResize.gridOf(table).grid[pos.r][Math.min(pos.c, cols - 2)]);
+        if (kept === span) continue;
+        if (!kept) ref.remove();
+        else if (rowMode) {
+          ref.rowSpan = kept;
+          // 병합의 첫 줄이 사라지면 처음 남는 줄의 원래 열로 옮긴다.
+          if (first !== start) rows[first].insertBefore(ref, rightOf(rows[first], p.c));
+        } else ref.colSpan = kept;
       }
+      if (rowMode) for (const i of removed) rows[i].remove();
+      const next = Math.min(Math.min(...removed), count - removed.size - 1);
+      const after = window.MGTableResize.gridOf(table);
+      focusCell(after.grid[rowMode ? next : pos.r]?.[rowMode ? pos.c : next] || table.querySelector("td,th"));
+      if (table.querySelector("[data-formula]")) window.MGFormula?.recalcAll();
     } else if (op === "merge") {
       const cells = selectedCells(table);
       if (cells.length < 2) { MG.toast("합칠 칸을 두 개 이상 골라 주세요.", "warn"); return; }
@@ -1303,7 +1351,7 @@
         if (cell) MG.showMenu(a, window.MGObjects.tableSelectionItems(cell), { title: "표 선택" });
       }, { more: true }),
       T("rowAbove", "위에 줄", "rowAbove", () => tableOp("rowAbove")), T("rowBelow", "아래에 줄", "rowBelow", () => tableOp("rowBelow")), T("colLeft", "왼쪽에 칸", "colLeft", () => tableOp("colLeft")), T("colRight", "오른쪽에 칸", "colRight", () => tableOp("colRight")), SEP,
-      T("rowDel", "줄 지우기", "rowDel", () => tableOp("rowDel")), T("colDel", "칸 지우기", "colDel", () => tableOp("colDel")), SEP,
+      T("cellClear", "셀 내용 지우기", "clearCodes", () => tableOp("cellClear")), T("rowDel", "줄 지우기", "rowDel", () => tableOp("rowDel")), T("colDel", "칸 지우기", "colDel", () => tableOp("colDel")), SEP,
       T("merge", "셀 합치기", "merge", () => tableOp("merge")), T("split", "셀 나누기", "split", () => tableOp("split")), SEP,
       T("cellborder", "셀 테두리", "tableStyle", cellBorderDialog), T("cellbg", "셀 배경", "fill", (a) => cellColorMenu(a), { more: true }), T("valign", "세로 가운데", "cellMiddle", () => tableOp("valign")), T("headrow", "제목 줄", "headerRow", () => tableOp("headerRow")), T("tsize", "표 크기", "paperSize", tableSizeDialog), T("tstyle", "표 모양", "tableStyle", (a) => tableStyleMenu(a), { more: true }), SEP,
       T("calc", "계산식", "calc", (a) => MG.showMenu(a, [{ label: "합계", run: () => tableCalc("sum") }, { label: "평균", run: () => tableCalc("avg") }, { label: "개수", run: () => tableCalc("count") }], { title: "위·왼쪽 칸의 숫자로" }), { more: true }), T("tcaption", "캡션", "caption", captionAdd), T("tableDel", "표 지우기", "tableDel", () => tableOp("tableDel")),
@@ -1428,21 +1476,14 @@
     }
     const r = MG.restoreRange();
     if (kind === "cut") {
+      if (window.MGClipboard.activeCells(r)) { document.execCommand("cut"); return; }
       if (r.collapsed) { MG.toast("먼저 글을 고르세요.", "warn"); return; }
       document.execCommand("cut");
       MG.commit();
       MG.toast("오려 두었어요.");
       return;
     }
-    try {
-      if (kind === "plain") { const t = await navigator.clipboard.readText(); if (t) MG.exec("insertText", t); return; }
-      const items = await navigator.clipboard.read();
-      for (const it of items) {
-        if (it.types.includes("text/html")) { const html = await (await it.getType("text/html")).text(); MG.insertHTML(MG.sanitize(html)); return; }
-      }
-      const t = await navigator.clipboard.readText();
-      if (t) MG.exec("insertText", t);
-    } catch { MG.toast(MG.shortcutLabel("붙이기는 Ctrl+V를 눌러 주세요."), "warn"); }
+    return window.MGContext.pasteFromClipboard(kind === "plain" ? "match" : "rich");
   }
 
   // ---------------------------------------------------------------- 그리기
@@ -1520,7 +1561,8 @@
 
   // 서식 줄(한글의 아래 줄): 파일·되돌리기 · 스타일·글꼴·크기 · 가가가가·색·형광펜 · 정렬 6 · 줄 간격 · 목록
   function renderFmt() {
-    const styleOpts = MG.STYLES.map((s) => `<option value="${s.id}">${esc(s.label)}</option>`).join("");
+    const options = list => list.map(s => `<option value="${s.id}">${esc(s.label)}</option>`).join("");
+    const styleOpts = `<optgroup label="한글 기본 스타일">${options(MG.STYLES.filter(s => s.han != null))}</optgroup><optgroup label="문결 스타일">${options(MG.STYLES.filter(s => s.han == null))}</optgroup>`;
     fmt.innerHTML = `
       <div class="fb-group">
         <button type="button" class="fb" data-fb="new" title="${MG.shortcutLabel("새 문서 (Ctrl+N)")}">${icon("newDoc")}</button>

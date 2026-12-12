@@ -1,2 +1,28 @@
 /* 문결 웹판에만 쓰는 모양. 데스크톱 화면(app.css)을 그대로 쓰고 브라우저에서 어긋나는 곳만 고친다. */
 html.mg-web, html.mg-web body { overscroll-behavior: none; }
+
+/* 좁은 화면에서 AI 도우미를 열 때 문서가 10%로 줄고 WebKit이 글자를
+   강제로 키우면 줄바꿈과 쪽수가 바뀐다. 문서 폭은 유지하고 패널만 띄운다. */
+@media screen and (max-width: 760px) {
+  .mg-web .paper-wrap { padding: 18px 6px 85px; }
+  .mg-web #workspace:not(.with-ai-proof) { grid-template-columns: 0 minmax(0, 1fr) 0; }
+  .mg-web .workspace:not(.with-inspector) .inspector,
+  .mg-web .workspace:not(.with-sidebar) .sidebar { visibility: hidden; }
+  .mg-web .workspace.with-sidebar .sidebar {
+    position: absolute; z-index: 9; inset: 0 auto 0 0; width: min(var(--sidebar-w), 100%);
+    box-shadow: 0 1px 24px #0003;
+  }
+  .mg-web .workspace.with-inspector .inspector {
+    position: fixed; z-index: 40; inset: 8px 8px 8px auto;
+    width: min(360px, calc(100vw - 16px)); border-radius: 16px; box-shadow: 0 1px 24px #0003;
+  }
+  .mg-web .inspector > * { width: auto; max-width: 100%; }
+  .mg-web .inspector .seg-wide { min-height: 44px; flex: none; margin-right: 62px; }
+  .mg-web .insp-mobile-close {
+    position: absolute; top: 8px; right: 8px; display: grid; place-items: center;
+    width: 44px; height: 44px; padding: 0; border: 0; border-radius: 22px;
+    background: var(--fill); color: var(--text-2);
+  }
+  .mg-web .insp-mobile-close .ic { width: 17px; height: 17px; }
+  .mg-web .insp-page { min-width: 0; overscroll-behavior: contain; }
+}

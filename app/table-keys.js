@@ -125,16 +125,30 @@
       if (!cell.className) cell.removeAttribute("class");
     }
   }
-  function clearBlock(b) {
+  function clearBlock(b = block()) {
+    if (!b || !inEditor(b.focus) || !b.cells.length) return;
     const table = tableOf(b.focus);
-    if (readOnly() || locked(table)) return;
-    const { cells, anchor, focus } = b;
-    const run = () => {
-      cells.filter(inEditor).forEach(emptyCell);
-      const keep = cells.filter(inEditor);
-      if (keep.length && inEditor(focus)) pick(keep, inEditor(anchor) ? anchor : focus, focus);
-    };
+    const { cells, anchor, focus, part } = b;
+    if (readOnly() || locked(table) || cells.some(c => !inEditor(c) || tableOf(c) !== table || locked(c))) return;
+    const tracked = window.MGReview?.trk?.on;
     const objects = cells.flatMap((cell) => [...cell.querySelectorAll(OBJECTS)]).filter((el) => !objectsInside(el, cells));
+    if (tracked && (objects.length || cells.some(c => c.dataset.formula || c.querySelector('[contenteditable="false"]')))) {
+      MG.toast("개체나 계산식이 있는 칸을 비우려면 변경 내용 추적을 먼저 꺼 주세요.", "warn");
+      return;
+    }
+    const run = () => {
+      if (!cells.every(inEditor) || readOnly() || locked(table)) return;
+      for (const cell of cells) {
+        if (!tracked) emptyCell(cell);
+        else {
+          const r = document.createRange(); r.selectNodeContents(cell);
+          window.MGReview.markDeleted(r);
+        }
+      }
+      // 참조하는 칸도 되돌리기 한 단계에 포함한다.
+      if (table.querySelector("[data-formula]")) window.MGFormula?.recalcAll();
+      O().selectCells(cells, anchor, focus, null, part);
+    };
     if (objects.length) { O().confirmRemove(objects, { title: "고른 칸의 내용을 지울까요?", run }); return; }
     MG.record();
     run();
@@ -322,9 +336,8 @@
       return;
     }
     if ((e.key === "Delete" || e.key === "Backspace") && plain) {
-      if (window.MGReview?.trk?.on) return; // 변경 내용 추적 중에는 예전처럼(지운 표시 규칙을 따른다)
       e.preventDefault(); e.stopImmediatePropagation();
-      clearBlock(b);
+      if (!e.repeat) clearBlock(b);
       return;
     }
     const command = COMMANDS[e.code];
@@ -335,7 +348,15 @@
       if (e.keyCode === 229) swallowComposition();
     }
   }, true);
+  // 화면 키보드와 편집 메뉴는 keydown 없이 삭제 명령만 보내기도 한다.
+  editor.addEventListener("beforeinput", (e) => {
+    if (e.defaultPrevented || !e.cancelable || e.isComposing || !/^deleteContent(Backward|Forward)?$/.test(e.inputType) || !fromEditor(e)) return;
+    const b = block();
+    if (!b) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    clearBlock(b);
+  }, true);
   // 셀 블록이 마우스·명령으로 바뀌거나 풀리면 단계를 맞춘다
   document.addEventListener("mg:object-font-selection", () => block());
-  window.MGTableKeys = { get level() { return st.level; }, pressF5, block };
+  window.MGTableKeys = { get level() { return st.level; }, pressF5, block, clearBlock, emptyCell };
 })();

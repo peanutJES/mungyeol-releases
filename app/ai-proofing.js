@@ -706,11 +706,29 @@
   }
   editor.addEventListener("pointerup", rememberSelectedText);
   editor.addEventListener("keyup", rememberSelectedText);
-  document.addEventListener("mg:history", () => {
-    if (!state.proposals.length || state.turn !== MG.doc.turn) return;
-    const detached = state.proposals.filter(proposal => proposal.row.dataset.state !== "stale" && !editor.contains(proposal.unit.owner.block));
-    if (!detached.length) return;
-    detached.forEach(stale);
+  document.addEventListener("mg:history", event => {
+    if (state.turn !== MG.doc.turn) {
+      if (state.turn !== -1) {
+        cancel(false);
+        clearResults();
+        state.selection = null;
+        state.turn = -1;
+        setStatus("");
+      }
+      return;
+    }
+    // 되돌리기·다시 실행은 문단 요소를 재사용할 수 있다. 연결 상태만으로 이전 교정의 유효성을 판단하지 않는다.
+    const restored = event.detail?.restored === true;
+    const pending = restored && (state.run || ["clean", "partial", "success"].includes(status.dataset.state));
+    if (restored) {
+      state.selection = null;
+      cancel(false);
+      syncControls();
+    }
+    const invalid = state.proposals.filter(proposal => proposal.row.dataset.state !== "stale" &&
+      (restored || !editor.contains(proposal.unit.owner.block)));
+    if (!invalid.length && !pending) return;
+    invalid.forEach(stale);
     CSS.highlights?.delete("ai-proof-focus");
     if (!state.run) setStatus("원문이 바뀌었습니다. 다시 검토해 주세요.", "stale");
   });

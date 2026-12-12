@@ -690,6 +690,17 @@ const PAGE_TYPES = ["BOTH", "ODD", "EVEN"];
 const pageShape = (value, fallback = "DIGIT") => /^[A-Z0-9_]{1,35}$/.test(value || "") ? value : fallback;
 const fieldText = (value) => typeof value === "string" ? Array.from(value.replace(/[\u0000-\u001f]/g, "")).slice(0, 16).join("") : "";
 
+function captionData(node) {
+  const value = node.attrs["data-hwp-caption"];
+  if (value && value.length <= 2048) {
+    try {
+      const data = JSON.parse(value);
+      if (data && typeof data === "object" && !Array.isArray(data) && Object.values(data).every(v => typeof v === "string" || typeof v === "number")) return data;
+    } catch { /* 연결 정보가 없어도 편집한 캡션 글은 남긴다. */ }
+  }
+  return {};
+}
+
 function normNoteFormat(v, foot) {
   v = v && typeof v === "object" ? v : {};
   const code = (value, d) => typeof value === "string" && /^[A-Z0-9_]{1,45}$/.test(value) ? value : d;
@@ -796,22 +807,47 @@ class Builder {
     this.fill({ brush: false });
     this.fill({ brush: true });
     this.base = { size: s.baseSize, face: this.face0, weight: s.fontWeight, exactWeight: s.fontWeight != null, bold: s.fontWeight >= 600, color: "#000000", shade: "none" };
-    this.cs0 = this.charPr(this.base);
-    this.pp0 = this.paraPr({ align: "JUSTIFY", lh: 170 });
-    this.noteBase = { ...this.base, size: 9, face: "함초롬바탕" };
-    this.csNote = this.charPr(this.noteBase);
-    this.ppNote = this.paraPr({ align: "JUSTIFY", lh: 130 });
-    this.noteStyles = Object.fromEntries(["footnote", "endnote"].map((kind) => {
+    this.charPr({ ...this.base, useFontSpace: false });
+    this.paraPr({ align: "JUSTIFY", lh: 160, keepWord: false });
+    this.noteBase = { size: 9, face: "함초롬바탕", useFontSpace: false };
+    this.styles = this.hanStyles();
+  }
+
+  // 한글 기본 문서의 순서로 등록한다. 문서 글꼴은 바탕글 정의와 본문에 남긴다.
+  // 편집기에서 직접 바꾼 문단·글자 속성은 아래 기본값보다 우선한다.
+  hanStyles() {
+    const s = this.s;
+    const batang = { size: 10, face: "함초롬바탕", useFontSpace: false };
+    const dotum = { ...batang, face: "함초롬돋움" };
+    const standard = { align: "JUSTIFY", lh: 160, keepWord: false };
+    const style = (name, eng, chars = batang, para = {}, type = "PARA") => {
+      const bs = { ...standard, ...para };
+      return { name, eng, type, chars, bs, pp: this.paraPr(bs), cs: this.charPr(chars) };
+    };
+    const noteStyle = (kind, name, eng) => {
       const paragraph = parseHtml(s.noteStyles[kind] || "").kids.find((node) => node.tag === "p");
       const cs = paragraph ? this.charFrom(paragraph, this.noteBase) : this.noteBase;
-      const ctx = { cs, bs: { align: "JUSTIFY", lh: 130, left: 0, right: 0, indent: 0 }, width: this.colW };
+      const ctx = { cs, bs: { ...standard, lh: 130, left: 0, right: 0, indent: 0 }, width: this.colW };
       const block = paragraph ? this.blockFrom(paragraph, ctx, cs) : { b: ctx.bs, own: { prev: 0, next: 0 } };
-      return [kind, { cs: this.charPr(cs), pp: this.paraPr({ ...block.b, ...block.own }) }];
-    }));
-    this.csHead = this.charPr({ ...this.base, size: 8.5, color: "#86868B" });
-    this.ppHead = this.paraPr({ align: "CENTER", lh: 130 });
-    this.csCaption = this.charPr({ ...this.base, size: 9, color: "#6E6E73" });
-    this.ppCaption = this.paraPr({ align: "CENTER", lh: 150 });
+      return style(name, eng, cs, { ...block.b, ...block.own });
+    };
+    return [
+      { ...style("바탕글", "Normal"), cs: 0 },
+      style("본문", "Body", { ...this.base, size: 10, useFontSpace: false }, { left: 1500 }),
+      ...Array.from({ length: 10 }, (_, level) => style("개요 " + (level + 1), "Outline " + (level + 1), batang, {
+        left: (level + 1) * 1000, tab: 1, listHeading: { type: "OUTLINE", id: 0, level },
+      })),
+      style("쪽 번호", "Page Number", dotum, {}, "CHAR"),
+      style("머리말", "Header", { ...dotum, size: 9 }, { lh: 150, keepWord: true }),
+      noteStyle("footnote", "각주", "Footnote"),
+      noteStyle("endnote", "미주", "Endnote"),
+      style("메모", "Memo", { ...dotum, size: 9, spacing: -5 }, { align: "LEFT", lh: 130, keepWord: true }),
+      style("차례 제목", "TOC Heading", { ...dotum, size: 16, color: "#2E74B5", ucolor: "#000000", scolor: "#000000" }, { align: "LEFT", prev: 1200, next: 300, keepWord: true, tab: 1 }),
+      ...[1, 2, 3].map(n => style("차례 " + n, "TOC " + n, { ...dotum, size: 11 }, {
+        align: "LEFT", left: (n - 1) * 1100, next: 700, keepWord: true, tab: 2,
+      })),
+      style("캡션", "Caption", batang, { lh: 150, next: 800 }),
+    ];
   }
 
   // ---------- 모양 목록(같은 모양은 한 번만 적는다)
@@ -841,7 +877,7 @@ class Builder {
       al: p.align || "JUSTIFY", lineType: p.fixedLine > 0 ? "FIXED" : "PERCENT", ls: p.fixedLine > 0 ? clamp(R(p.fixedLine), 1, 409600) : clamp(R(p.lh || 170), 50, 500),
       l: R(p.left || 0), r: R(p.right || 0), i: R(p.indent || 0), pv: Math.max(0, R(p.prev || 0)), nx: Math.max(0, R(p.next || 0)),
       kn: !!p.keepNext, keepWord: p.keepWord !== false, bf: p.border || 2, bo: p.borderOffset || 0, cn: !!p.connect,
-      tab: p.tocDots == null ? 0 : p.tocDots ? 3 : 2,
+      tab: p.tocDots == null ? p.tab || 0 : p.tocDots ? 3 : 2,
       heading: p.listHeading || null,
       latin: ["KEEP_WORD", "BREAK_WORD", "HYPHENATION"].includes(p.latinBreak) ? p.latinBreak : "KEEP_WORD",
     };
@@ -852,7 +888,7 @@ class Builder {
   nextId() { this.seq++; return 1900000000 + this.seq * 7919; }
 
   // ---------- 글 모양 이어받기
-  charFrom(node, parent) {
+  charFrom(node, parent, preset) {
     const st = parseStyle(node.attrs.style);
     const c = { ...parent };
     const tag = node.tag;
@@ -880,7 +916,7 @@ class Builder {
     if (/\bdoc-title\b/.test(cls)) { c.size = 28; c.bold = true; }
     if (/\b(doc-subtitle|paper-deck)\b/.test(cls)) { c.size = 14; c.color = "#6E6E73"; c.bold = false; }
     if (/\bpaper-kicker\b/.test(cls)) { c.size = 9.5; c.bold = true; c.color = "#0071E3"; }
-    if (/\bcaption\b/.test(cls)) { c.size = 9; c.color = "#6E6E73"; }
+    if (!preset && /\bcaption\b/.test(cls)) { c.size = 9; c.color = "#6E6E73"; }
     if (c.bold !== parent.bold || tag === "b" || tag === "strong") c.weight = null;
     if (tag === "blockquote") c.color = "#424245";
     // 글자에 직접 준 모양
@@ -924,12 +960,18 @@ class Builder {
   }
 
   // ---------- 문단 모양 이어받기(정렬·줄 간격·들여쓰기는 이어지고, 위아래 여백은 그 덩이에만 준다)
-  blockFrom(node, ctx, cs) {
+  blockFrom(node, ctx, cs, preset) {
     const st = parseStyle(node.attrs.style);
     const tag = node.tag;
     const em = cs.size;
     const b = { ...ctx.bs };
-    const own = { prev: 0, next: 0 };
+    if (preset) {
+      Object.assign(b, preset);
+      b.left = ctx.bs.left || 0;
+      b.right = ctx.bs.right || 0;
+      b.fixedLine = preset.fixedLine;
+    }
+    const own = { prev: preset?.prev || 0, next: preset?.next || 0 };
     const cls = node.attrs.class || "";
     if (HEADING[tag] || tag === "h5" || tag === "h6") {
       const h = HEADING[tag] || [this.s.baseSize, 160, 1, 0.3];
@@ -939,7 +981,7 @@ class Builder {
     if (/\bdoc-title\b/.test(cls)) { b.lh = 120; own.prev = 0; own.next = 0.25 * em * 100; }
     if (/\b(doc-subtitle|paper-deck)\b/.test(cls)) { b.lh = 145; own.next = 1.4 * em * 100; }
     if (/\bpaper-kicker\b/.test(cls)) own.next = 0.6 * em * 100;
-    if (/\bcaption\b/.test(cls)) b.align = "CENTER";
+    if (!preset && /\bcaption\b/.test(cls)) b.align = "CENTER";
     // 본문 p의 기본 여백은 편집기와 같은 0이다. 차례 항목만 ribbon.css의 아래 간격을 준다.
     if (tag === "p" && /\bdoc-style-toc-(?:[1-9]|10)\b/.test(cls)) own.next = 0.25 * em * 100;
     if (tag === "blockquote") { own.prev = own.next = em * 100; b.left = (b.left || 0) + em * 100 + 300; b.quote = true; }
@@ -966,7 +1008,8 @@ class Builder {
     if (st["word-break"]) b.keepWord = st["word-break"] === "keep-all";
     if (st["--hwp-latin-break"]) b.latinBreak = ({ word: "KEEP_WORD", character: "BREAK_WORD", hyphen: "HYPHENATION" })[st["--hwp-latin-break"]] || b.latinBreak;
     const L = (k) => (st[k] != null ? cssLen(st[k], em, ctx.width) : null);
-    const ml = L("margin-left"), mr = L("margin-right"), pl = L("padding-left"), ti = L("text-indent"), mt = L("margin-top"), mb = L("margin-bottom");
+    const ml = L("margin-left") ?? preset?.left, mr = L("margin-right") ?? preset?.right;
+    const pl = L("padding-left"), ti = L("text-indent"), mt = L("margin-top"), mb = L("margin-bottom");
     if (ml != null) b.left = (b.left || 0) + ml;
     if (pl != null) b.left = (b.left || 0) + pl;
     if (mr != null) b.right = (b.right || 0) + mr;
@@ -1028,7 +1071,43 @@ class Builder {
     const ctx = { cs: this.base, bs: { align: "JUSTIFY", lh: 170, left: 0, right: 0, indent: 0 }, width: this.colW, inCell: false, list: null };
     for (const k of root.kids) this.walk(k, ctx, st);
     st.flush();
-    return st.out;
+    return this.attachCaptions(st.out);
+  }
+
+  // 편집기에서는 개체 앞뒤의 문단으로 편집한다. 명시적 캡션과 인접한 개체 하나만
+  // 연결한다. 표를 옮기거나 지웠다면 남은 문단은 본문에 그대로 둔다.
+  attachCaptions(paras) {
+    if (!paras.some(p => p.caption)) return paras;
+    const attached = new Set();
+    for (let i = 0; i < paras.length; i++) {
+      const cap = paras[i].caption;
+      if (!cap) continue;
+      const start = i;
+      while (paras[i + 1]?.caption?.index === i + 1 - start && paras[i + 1].caption.kind === cap.kind && paras[i + 1].caption.side === cap.side) i++;
+      const side = ["TOP", "BOTTOM", "LEFT", "RIGHT"].includes(cap.side) ? cap.side : "BOTTOM";
+      const before = side === "TOP" || side === "LEFT";
+      const target = paras[before ? i + 1 : start - 1];
+      const objects = target?.items.filter(item => item.obj && /^<hp:(tbl|pic) /.test(item.xml));
+      if (objects?.length !== 1 || objects[0].hasCaption || target.caption) continue;
+      const item = objects[0], kind = item.xml.startsWith("<hp:tbl ") ? "tbl" : "pic";
+      const margin = /<hp:outMargin [^>]*\/>/.exec(item.xml);
+      if ((cap.kind && cap.kind !== kind) || !margin) continue;
+      const group = paras.slice(start, i + 1);
+      if (group.some(p => p.pageBreak || p.colBreak || p.items.some(it => it.obj))) continue;
+      const length = (v, d) => Number.isInteger(+v) && +v >= 0 && +v <= 200000 ? +v : d;
+      const width = length(cap.width, 8504), gap = length(cap.gap, 850);
+      const last = length(cap.lastWidth, Number(/<hp:sz width="(\d+)"/.exec(item.xml)?.[1]) || width);
+      const full = cap.fullSz === "1" || cap.fullSz === "true" ? 1 : 0;
+      const content = group.map(p => this.paraXml(p)).join("");
+      const xml = `<hp:caption side="${side}" fullSz="${full}" width="${width}" gap="${gap}" lastWidth="${last}">${subList("TOP", 0, 0)}${content}</hp:subList></hp:caption>`;
+      const at = margin.index + margin[0].length;
+      item.xml = item.xml.slice(0, at) + xml + item.xml.slice(at);
+      const text = group.map(plainOf).join(" ");
+      item.plain = (before ? [text, item.plain] : [item.plain, text]).filter(Boolean).join(" ");
+      item.hasCaption = true;
+      group.forEach(p => attached.add(p));
+    }
+    return attached.size ? paras.filter(p => !attached.has(p)) : paras;
   }
 
   state(inCell) {
@@ -1125,6 +1204,18 @@ class Builder {
       st.obj(xml, { ...ctx, cs: this.charFrom(node, ctx.cs) });
       return;
     }
+    if (tag === "span" && ctx.inCaption && node.attrs["data-hwp-caption"]) {
+      const a = captionData(node);
+      const prefix = fieldText(a.prefix), suffix = fieldText(a.suffix);
+      const label = prefix + a.number + suffix;
+      // 자동 번호를 직접 고친 경우에는 편집한 글자 그대로 저장한다.
+      if (["TABLE", "PICTURE", "FIGURE"].includes(a.kind) && Number.isInteger(a.number) && a.number >= 0 && a.number <= 65535 &&
+          node.kids.length === 1 && node.kids[0].text === label) {
+        const xml = `<hp:ctrl><hp:autoNum num="${a.number}" numType="${a.kind}"><hp:autoNumFormat type="${pageShape(a.format)}" userChar="" prefixChar="${aesc(prefix)}" suffixChar="${aesc(suffix)}" supscript="0"/></hp:autoNum></hp:ctrl>`;
+        st.obj(xml, { ...ctx, cs: this.charFrom(node, ctx.cs) }, label);
+        return;
+      }
+    }
     if (tag === "br") { st.br(ctx); return; }
     if ((tag === "img" || tag === "figure") && (node.attrs["data-mg-chart"] || node.attrs["data-chart"] || node.attrs["data-hwp-chart-source"])) {
       st.obj(this.chart(node, ctx), ctx, "", true); return;
@@ -1210,9 +1301,14 @@ class Builder {
   block(node, ctx, st) {
     st.flush();
     const tag = node.tag;
-    const cs = this.charFrom(node, ctx.cs);
-    const { b, own } = this.blockFrom(node, ctx, cs);
+    const cls = (node.attrs.class || "").split(/\s+/);
+    const marker = cls.find(c => /^doc-style-han-(?:[0-9]|1[0-9]|2[01])$/.test(c));
+    const styleId = marker && Number(marker.slice("doc-style-han-".length));
+    const preset = this.styles[styleId]?.type === "PARA" ? this.styles[styleId] : null;
+    const cs = this.charFrom(node, preset?.chars || ctx.cs, preset);
+    const { b, own } = this.blockFrom(node, ctx, cs, preset?.bs);
     const c2 = { ...ctx, cs, bs: b, objectLine: tag === "div" || PARA_LIKE.has(tag), paraLike: PARA_LIKE.has(tag), pre: ctx.pre || tag === "pre" || /^pre/.test(parseStyle(node.attrs.style)["white-space"] || "") };
+    if (tag === "p" && cls.includes("doc-style-object-caption")) c2.inCaption = true;
     const options = /\bdoc-style-toc\b/.test(node.attrs.class || "") && tocOptions(node.attrs["data-toc"]);
     if (options) c2.toc = options;
     if (ctx.toc && node.attrs["data-toc-entry"]) c2.bs = { ...b, tocDots: ctx.toc.dots !== false };
@@ -1250,6 +1346,9 @@ class Builder {
     st.flush();
     const made = st.out.slice(start);
     if (made.length) {
+      if (c2.inCaption && tag === "p" && made.length === 1) made[0].caption = captionData(node);
+      if (preset) made[0].style = styleId;
+      else if (cls.includes("caption")) made[0].style = 21;
       made[0].bs.prev = Math.max(made[0].bs.prev || 0, own.prev);
       const last = made[made.length - 1];
       last.bs.next = Math.max(last.bs.next || 0, own.next);
@@ -1306,7 +1405,7 @@ class Builder {
       `<hp:stringParam name="ID">${xesc(nativeId)}</hp:stringParam><hp:integerParam name="Number">${displayNumber}</hp:integerParam>` +
       `<hp:stringParam name="Author">${xesc(thread.author)}</hp:stringParam><hp:stringParam name="MemoShapeIDRef">65535</hp:stringParam>` +
       `<hp:stringParam name="CreateDateTime">${xesc(created)}</hp:stringParam>`;
-    const content = paragraphs.map(paragraph => this.paraXml(paragraph)).join("");
+    const content = paragraphs.map(paragraph => this.paraXml({ ...paragraph, style: 16 })).join("");
     const xml = `<hp:ctrl><hp:fieldBegin id="${id}" type="MEMO" name="" editable="1" dirty="0" zorder="${displayNumber}" fieldid="623209829" metaTag=""><hp:parameters cnt="7" name="">${params}</hp:parameters>${subList("TOP", 0, 0)}${content}</hp:subList></hp:fieldBegin></hp:ctrl>`;
     this.editorComments[id] = { note: comment.note, thread, nativeBody: body };
     st.obj(xml, ctx);
@@ -1336,7 +1435,7 @@ class Builder {
     const formatRun = first.items[0]?.cs || first.cs;
     first.items.unshift({ k: "t", s: " ", cs: formatRun });
     first.items.unshift({ k: "x", xml: `<hp:ctrl><hp:autoNum num="${n}" numType="${foot ? "FOOTNOTE" : "ENDNOTE"}">${noteNumberXml(format)}</hp:autoNum></hp:ctrl>`, cs: formatRun });
-    const paras = note.out.map((p) => this.paraXml({ ...p, style: foot ? 4 : 5 })).join("");
+    const paras = note.out.map((p) => this.paraXml({ ...p, style: foot ? 14 : 15 })).join("");
     const suffix = format.suffix.codePointAt(0) || 0;
     const xml = `<hp:ctrl><hp:${tagName} number="${n}" suffixChar="${suffix}" instId="${this.nextId()}">${subList("TOP", 0, 0)}${paras}</hp:subList></hp:${tagName}></hp:ctrl>`;
     st.obj(xml, ctx, "");
@@ -1596,7 +1695,7 @@ class Builder {
           sub.flush();
         }
         if (!sub.out.length) sub.out.push({ items: [], bs: { align: x.node && x.node.tag === "th" ? "CENTER" : "JUSTIFY", lh: 160 }, cs, forced: true });
-        const paras = sub.out.map((p) => this.paraXml(p)).join("");
+        const paras = this.attachCaptions(sub.out).map((p) => this.paraXml(p)).join("");
         x.plain = sub.out.map((p) => plainOf(p)).join(" ");
         const customMargin = margins.some((margin, i) => margin !== defaults[i]);
         return `<hp:tc name="" header="${x.head ? 1 : 0}" hasMargin="${customMargin ? 1 : 0}" protect="0" editable="0" dirty="0" borderFillIDRef="${bf}">${subList(va, 0, 0)}${paras}</hp:subList>` +
@@ -1684,7 +1783,7 @@ class Builder {
         const name = `mg-pn-${s.numberPos}-${type}${inherited ? "-copy" : ""}${s.firstPageVisibility[kind] ? "-hide" : ""}`;
         paras.push({ items, bs: { ...bs, align: horizontal }, cs, bookmarks: [name] });
       }
-      ctrls.push(`<hp:ctrl><hp:${kind} id="${this.nextId()}" applyPageType="${type}">${subList(kind === "header" ? "TOP" : "BOTTOM", this.bodyW, h)}${paras.map((p) => this.paraXml(p)).join("")}</hp:subList></hp:${kind}></hp:ctrl>`);
+      ctrls.push(`<hp:ctrl><hp:${kind} id="${this.nextId()}" applyPageType="${type}">${subList(kind === "header" ? "TOP" : "BOTTOM", this.bodyW, h)}${paras.map((p) => this.paraXml({ ...p, style: p.style ?? 13 })).join("")}</hp:subList></hp:${kind}></hp:ctrl>`);
     };
     for (const kind of ["header", "footer"]) {
       const withNum = s.pageNumbers && (kind === "header" ? top : !top);
@@ -1767,8 +1866,13 @@ class Builder {
       (c.sup ? "<hh:supscript/>" : "") + (c.sub ? "<hh:subscript/>" : "") + "</hh:charPr>").join("");
     // 여백: hp:case는 한글 2016 이후 단위(실제 값), hp:default는 옛 단위(두 배)로 적는다(한글이 저장한 문서와 같다)
     const marginXml = (p, k) => `<hh:margin><hc:intent value="${p.i * k}" unit="HWPUNIT"/><hc:left value="${(p.l + Math.min(0, p.i)) * k}" unit="HWPUNIT"/><hc:right value="${p.r * k}" unit="HWPUNIT"/><hc:prev value="${p.pv * k}" unit="HWPUNIT"/><hc:next value="${p.nx * k}" unit="HWPUNIT"/></hh:margin><hh:lineSpacing type="${p.lineType}" value="${p.ls}" unit="HWPUNIT"/>`;
+    const headingXml = h => {
+      const heading = `<hh:heading type="${h?.type || "NONE"}" idRef="${h?.id || 0}" level="${h?.level || 0}"/>`;
+      if (h?.type !== "OUTLINE" || h.level < 7) return heading;
+      return `<hp:switch><hp:case hp:required-namespace="http://www.hancom.co.kr/hwpml/2016/paragraph">${heading}</hp:case><hp:default><hh:heading type="NONE" idRef="0" level="0"/></hp:default></hp:switch>`;
+    };
     const paras = this.paraPrs.map((p, i) => `<hh:paraPr id="${i}" tabPrIDRef="${p.tab}" condense="0" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0" textDir="LTR">` +
-      `<hh:align horizontal="${p.al}" vertical="BASELINE"/><hh:heading type="${p.heading?.type || "NONE"}" idRef="${p.heading?.id || 0}" level="0"/>` +
+      `<hh:align horizontal="${p.al}" vertical="BASELINE"/>${headingXml(p.heading)}` +
       `<hh:breakSetting breakLatinWord="${p.latin}" breakNonLatinWord="${p.keepWord ? "BREAK_WORD" : "KEEP_WORD"}" widowOrphan="0" keepWithNext="${p.kn ? 1 : 0}" keepLines="0" pageBreakBefore="0" lineWrap="BREAK"/>` +
       `<hh:autoSpacing eAsianEng="0" eAsianNum="0"/>` +
       `<hp:switch><hp:case hp:required-namespace="http://www.hancom.co.kr/hwpml/2016/HwpUnitChar">${marginXml(p, 1)}</hp:case><hp:default>${marginXml(p, 2)}</hp:default></hp:switch>` +
@@ -1784,15 +1888,7 @@ class Builder {
       heads.map(([text, format, checkable], i) => paraHead(text, format, i + 1, 1, checkable)).join("") + "</hh:numbering>" + numbered + "</hh:numberings>";
     const bullets = this.listBullets.length ? `<hh:bullets itemCnt="${this.listBullets.length}">` + this.listBullets.map((ch, i) =>
       `<hh:bullet id="${i + 1}" char="${ch}" useImage="0">${paraHead("", "DIGIT", 1, 1)}</hh:bullet>`).join("") + "</hh:bullets>" : "";
-    const styles = [
-      ["PARA", "바탕글", "Normal", this.pp0, this.cs0],
-      ["PARA", "본문", "Body", this.pp0, this.cs0],
-      ["CHAR", "쪽 번호", "Page Number", this.pp0, this.cs0],
-      ["PARA", "머리말", "Header", this.ppHead, this.csHead],
-      ["PARA", "각주", "Footnote", this.noteStyles.footnote.pp, this.noteStyles.footnote.cs],
-      ["PARA", "미주", "Endnote", this.noteStyles.endnote.pp, this.noteStyles.endnote.cs],
-      ["PARA", "캡션", "Caption", this.ppCaption, this.csCaption],
-    ].map(([type, name, eng, pp, cs], i) => `<hh:style id="${i}" type="${type}" name="${name}" engName="${eng}" paraPrIDRef="${pp}" charPrIDRef="${cs}" nextStyleIDRef="${type === "CHAR" ? 0 : i}" langID="1042" lockForm="0"/>`).join("");
+    const styles = this.styles.map(({ type, name, eng, pp, cs }, i) => `<hh:style id="${i}" type="${type}" name="${name}" engName="${eng}" paraPrIDRef="${pp}" charPrIDRef="${cs}" nextStyleIDRef="${type === "CHAR" ? 0 : i}" langID="1042" lockForm="0"/>`).join("");
     return `${XML_HEAD}<hh:head ${NS} version="1.5" secCnt="1"><hh:beginNum page="1" footnote="1" endnote="1" pic="1" tbl="1" equation="1"/><hh:refList>` +
       `<hh:fontfaces itemCnt="7">${fonts}</hh:fontfaces>` +
       `<hh:borderFills itemCnt="${this.fills.length}">${fills}</hh:borderFills>` +
@@ -1800,7 +1896,7 @@ class Builder {
       `<hh:tabProperties itemCnt="4"><hh:tabPr id="0" autoTabLeft="0" autoTabRight="0"/><hh:tabPr id="1" autoTabLeft="1" autoTabRight="0"/><hh:tabPr id="2" autoTabLeft="0" autoTabRight="1"/><hh:tabPr id="3" autoTabLeft="0" autoTabRight="0"><hh:tabItem pos="${this.colW}" type="RIGHT" leader="DOT" unit="HWPUNIT"/></hh:tabPr></hh:tabProperties>` +
       numbering + bullets +
       `<hh:paraProperties itemCnt="${this.paraPrs.length}">${paras}</hh:paraProperties>` +
-      `<hh:styles itemCnt="7">${styles}</hh:styles>` +
+      `<hh:styles itemCnt="${this.styles.length}">${styles}</hh:styles>` +
       this.memoShapeXml() +
       `</hh:refList><hh:compatibleDocument targetProgram="HWP201X"><hh:layoutCompatibility/></hh:compatibleDocument>` +
       `<hh:docOption><hh:linkinfo path="" pageInherit="0" footnoteInherit="0"/></hh:docOption><hh:trackchageConfig flags="56"/></hh:head>`;
@@ -1909,6 +2005,14 @@ const hwpxFont = typeof window === "object" && window.MGHwpxFont || require("./h
 const MAX_IMAGE = 16 * 1024 * 1024;
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const bookmarkId = name => /^bookmark-[\w-]+$/.test(name) ? name : "bookmark-hwpx-" + Array.from(String(name)).map(char => char.codePointAt(0).toString(16)).join("-");
+
+// 스타일 번호는 문서마다 다르다. 예전 문결의 캡션 6도 문결의 개요 5로 읽지 않도록 이름으로 변환한다.
+const paragraphStyleIds = new Map([
+  ["바탕글", "Normal"], ["본문", "Body"],
+  ...Array.from({length: 10}, (_, i) => ["개요 " + (i + 1), "Outline " + (i + 1)]),
+  [], ["머리말", "Header"], ["각주", "Footnote"], ["미주", "Endnote"], ["메모", "Memo"],
+  ["차례 제목", "TOC Heading"], ["차례 1", "TOC 1"], ["차례 2", "TOC 2"], ["차례 3", "TOC 3"], ["캡션", "Caption"],
+].flatMap((names, id) => names.map(name => [name, id])));
 
 function tocOptions(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -2193,7 +2297,7 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
   async function paraHtml(p, inCell, inNote, cellTextEnd, overflowBlank, inPageArea, toc, linkState = {}) {
     const ps = doc.paraShapes[p.ps] || {};
     const runs = p.csRuns.length ? p.csRuns : [[0, 0]];
-    const after = [];
+    const before = [], after = [];
     let html = "";
     let afterNumber = false;
     let atLineStart = true;
@@ -2206,7 +2310,8 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
     const controls = new Map();
     // 영문·숫자가 든 덩어리만 낱말 상자로 묶는다. 구두점뿐인 덩어리와 영문 앞에 붙은 줄 머리 금칙 문자(. , ! ? ) 따위)는 상자 밖에 두어,
     // 줄 끝에서 마침표·닫는 따옴표·괄호가 앞 글자와 함께 다음 줄로 넘어가게 한다(한글의 금칙 처리). 영문 뒤에 붙는 전각·곡선 닫는 부호는 상자 안에 둔다.
-    const latinWord = word => word === "&emsp;" || !/[A-Za-z0-9]/.test(word.replace(/&(?:quot|amp|lt|gt|#39);/g, "")) ? word : word.replace(/^([.,!?:;)\]}%]*)([^]+)$/, (_, head, rest) => `${head}<span class="hwp-word">${rest}</span>`);
+    // 긴 URL이나 식별자를 통째로 inline-block에 넣으면 좁은 표 칸에서 다음 쪽으로 나뉘지 않는다.
+    const latinWord = word => word.length > 64 || word === "&emsp;" || !/[A-Za-z0-9]/.test(word.replace(/&(?:quot|amp|lt|gt|#39);/g, "")) ? word : word.replace(/^([.,!?:;)\]}%]*)([^]+)$/, (_, head, rest) => `${head}<span class="hwp-word">${rest}</span>`);
     const latinWords = text => ps.latinBreak && ps.latinBreak !== "KEEP_WORD" ? text : text.split(/(<[^>]*>)/).map(part => part.startsWith("<") ? part : part.replace(/[\x21-\x7e]+[\u2019\u201d\u2026\u00b7\u3001\u3002\u3009\u300b\u300d\u300f\u3011\uff01\uff09\uff0c\uff0e\uff1a\uff1b\uff1f\uff3d\uff5d]*/g, latinWord)).join("");
     for (const control of p.controls || []) {
       if (!controls.has(control.pos)) controls.set(control.pos, []);
@@ -2226,7 +2331,7 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
         // 장평이 바뀐 글은 낱말마다 따로 묶어 줄바꿈이 낱말 사이에서 일어나게 한다
         if (/font-stretch:/.test(activeStyle)) html += piece.split(/(<[^>]*>)/).map(part => {
           if (part.startsWith("<")) return part;
-          return part.split(/(\s+|&emsp;)/).map(text => !text ? "" : `<span${/^(\s+|&emsp;)$/.test(text) ? "" : ' class="hwp-cond"'}${activeStyle}>${text}</span>`).join("");
+          return part.split(/(\s+|&emsp;)/).map(text => !text ? "" : `<span${text.length > 64 || /^(\s+|&emsp;)$/.test(text) ? "" : ' class="hwp-cond"'}${activeStyle}>${text}</span>`).join("");
         }).join("");
         else html += activeStyle ? `<span${activeStyle}>${latinWords(piece)}</span>` : latinWords(piece);
         piece = "";
@@ -2269,14 +2374,28 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
         // A binary paragraph's structural end is outside the selected text of a multi-paragraph memo.
         if (c === "\r" && i === p.text.length - 1 && activeMemos.size) continue;
         if (typeof c === "object") {
-          if (inNote && c.type === "autonum") afterNumber = true;
+          if (p.caption && c.type === "autonum" && ["TABLE", "PICTURE", "FIGURE"].includes(c.kind)) {
+            flush();
+            const label = (c.prefix || "") + c.number + (c.suffix || "");
+            const attr = esc(JSON.stringify(c));
+            const css = runStyle(shape, faces.h || faces.l, "h");
+            html += `<span data-hwp-caption="${attr}" style="${esc(css)}">${esc(label)}</span>`;
+          } else if (inNote && c.type === "autonum") afterNumber = true;
           else if (inPageArea && c.type === "autonum" && ["PAGE", "TOTAL_PAGE"].includes(c.kind)) {
             const attrs = [["format", c.format], ["prefix", c.prefix], ["suffix", c.suffix]].filter(([, value]) => typeof value === "string");
             piece += `<span data-page-field="${c.kind}"${attrs.map(([key, value]) => ` data-page-${key}="${esc(value)}"`).join("")}>${c.kind === "PAGE" ? "쪽 번호" : "전체 쪽 수"}</span>`;
           }
           else if (c.type === "chart" && inPageArea) {
             chartsRead.add(c); flush(); html += chartPlaceholder("머리말·꼬리말에 있는 차트를 사본에 담을 수 없어요.");
-          } else if (c.type === "pic" || c.type === "tbl" || c.type === "chart") { flush(); html += await objHtml(c, after, inNote); }
+          } else if (c.type === "pic" || c.type === "tbl" || c.type === "chart") {
+            flush();
+            html += await objHtml(c, after, inNote);
+            if (c.caption?.length) {
+              const position = c.caption[0].caption.side;
+              const target = position === "TOP" || position === "LEFT" ? before : after;
+              target.push(await parasHtml(c.caption, true));
+            }
+          }
           else piece += await objHtml(c, after, inNote);
           continue;
         }
@@ -2369,19 +2488,29 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
     const level = value => Number.isInteger(value) && value >= 1 && value <= 10 ? value : null;
     const outline = level(p.editor?.outline) || (ps.heading?.type === "OUTLINE" ? level((ps.heading.level || 0) + 1) : null);
     const named = doc.styles?.[p.style];
+    const hanStyle = named?.type === "PARA" ? paragraphStyleIds.get(named.name) ?? paragraphStyleIds.get(named.engName) : null;
     const namedLevel = /^(?:Heading|제목|개요)\s*([1-9]|10)$/i.exec(named?.name || "") || /^(?:Heading|Outline)\s*([1-9]|10)$/i.exec(named?.engName || "");
     const styleLevel = level(p.editor?.style) || (namedLevel ? Number(namedLevel[1]) : null);
     if (outline) attributes.push(`data-toc-outline="${outline}"`);
     if (styleLevel) attributes.push(`data-toc-style="${styleLevel}"`);
     if (/^bookmark-[\w-]{1,160}$/.test(p.editor?.entry || "")) attributes.push(`data-toc-entry="${esc(p.editor.entry)}"`);
     const classes = [...(overflowBlank ? ["hwp-overflow-blank"] : []), ...String(p.editor?.class || "").split(/\s+/).filter(value => /^doc-style-toc-(?:title|[1-9]|10)$/.test(value))];
+    if (hanStyle && !inNote && !inPageArea) {
+      classes.push("doc-style-han-" + hanStyle);
+      if (hanStyle === 21) classes.push("caption");
+    }
+    if (p.caption) {
+      classes.push("doc-style-object-caption");
+      if (!classes.includes("caption")) classes.push("caption");
+      attributes.push(`data-hwp-caption="${esc(JSON.stringify(p.caption))}"`);
+    }
     if (classes.length) attributes.push(`class="${classes.join(" ")}"`);
     const blockAttrs = attributes.length ? " " + attributes.join(" ") : "";
     const empty = !html.replace(/<[^>]+>/g, "").replace(/&emsp;/g, "").trim() && !/<img|<sup/.test(html);
     let block = "";
     if (!(empty && after.length)) {
       const h = ps.heading || {};
-      if (!inCell && (/^h[1-6]$/.test(p.editor?.tag || "") || h.type === "OUTLINE" && !empty)) {
+      if (!inCell && (/^h[1-6]$/.test(p.editor?.tag || "") || h.type === "OUTLINE" && !empty && !hanStyle)) {
         const tag = /^h[1-6]$/.test(p.editor?.tag || "") ? p.editor.tag : `h${Math.min(4, (h.level || 0) + 2)}`;
         block = `<${tag}${blockAttrs}${style}>${html || "<br>"}</${tag}>`;
       } else if (h.type === "BULLET" || h.type === "NUMBER") {
@@ -2392,6 +2521,7 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
         block = `<${tag}${blockAttrs}${style}>${overflowBlank ? "<br>" : html || "<br>"}</${tag}>`;
       }
     }
+    block = before.join("") + block;
     if (!inCell && (p.pageBreak || p.colBreak)) block = `<hr class="${p.pageBreak ? "manual-break" : "col-break"}">` + block;
     return block + after.join("");
   }
