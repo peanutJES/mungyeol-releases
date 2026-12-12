@@ -788,8 +788,43 @@
     window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(noop), { once: true });
   }
 
+  // 일부 WebKit에서는 작은 배율에서 본문만 최소 글자 크기로 커진다.
+  // 해당 브라우저에서만 문서를 원래 크기로 배치한 뒤 종이 전체를 축소한다.
+  let enlargesText, paperSizeObserver;
+  function syncPaperScale(paper, zoom) {
+    if (enlargesText == null && zoom < 1) {
+      const probe = document.createElement("span");
+      probe.style.cssText = "position:fixed;visibility:hidden;font-size:12px;zoom:.4";
+      probe.textContent = "가";
+      document.body.append(probe);
+      enlargesText = parseFloat(getComputedStyle(probe).fontSize) > 12.1;
+      probe.remove();
+    }
+    if (!enlargesText) return;
+    const wrap = paper.parentElement;
+    const shrink = zoom < 1;
+    wrap.classList.toggle("web-scale-page", shrink);
+    if (!shrink) {
+      paperSizeObserver?.disconnect();
+      for (const key of ["--web-scale","--web-dx","--web-dy"]) paper.style.removeProperty(key);
+      return;
+    }
+    paper.style.setProperty("--web-scale", String(zoom));
+    const adjust = () => {
+      if (!wrap.classList.contains("web-scale-page")) return;
+      const delta = Number(paper.style.zoom) - 1;
+      const w = paper.offsetWidth, h = paper.offsetHeight;
+      paper.style.setProperty("--web-dx", w * delta + "px");
+      paper.style.setProperty("--web-dy", h * delta + "px");
+    };
+    adjust();
+    paperSizeObserver ??= new ResizeObserver(() => requestAnimationFrame(adjust));
+    paperSizeObserver.observe(paper, {box:"border-box"});
+  }
+
   window.mungyeol = Object.freeze({
     platform: "web",
+    syncPaperScale,
     info: async () => ({ version: VERSION, dark: dark.matches, shot: params.has("shot"), openingExternal: false, windows: 1 }),
     fonts: Object.freeze({ list: fontList, import: fontImport }),
     dictionary,

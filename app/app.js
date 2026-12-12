@@ -1498,7 +1498,7 @@
     if (!auto) { ui.autoFit = false; ui.zoomMode = "manual"; }
     if (auto && z === oldZoom && paper.style.zoom) return;
     ui.zoom = z;
-    paper.style.zoom = z / 100;
+    paper.style.zoom = z / 100; host.syncPaperScale(paper, z / 100);
     if (host.platform === "win") paper.style.setProperty("--hwp-screen-bold-floor", `${40 / z}px`);
     slider.value = z;
     slider.setAttribute("aria-valuetext", `${z}%`);

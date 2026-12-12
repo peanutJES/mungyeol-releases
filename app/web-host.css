@@ -1,5 +1,16 @@
 /* 문결 웹판에만 쓰는 모양. 데스크톱 화면(app.css)을 그대로 쓰고 브라우저에서 어긋나는 곳만 고친다. */
 html.mg-web, html.mg-web body { overscroll-behavior: none; }
+@media screen {
+  .mg-web .paper-wrap.web-scale-page { overflow: clip; }
+  .mg-web .web-scale-page > .paper {
+    zoom: 1 !important;
+    flex: none;
+    transform: scale(var(--web-scale));
+    transform-origin: top left;
+    margin-right: var(--web-dx);
+    margin-bottom: var(--web-dy);
+  }
+}
 
 /* 좁은 화면에서 AI 도우미를 열 때 문서가 10%로 줄고 WebKit이 글자를
    강제로 키우면 줄바꿈과 쪽수가 바뀐다. 문서 폭은 유지하고 패널만 띄운다. */
