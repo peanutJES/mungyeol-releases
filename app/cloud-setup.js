@@ -128,13 +128,14 @@ window.MGAndroidCloudSetup = async function (focus) {
       <label class="field"><span>AI 서비스</span><select class="select" name="service">${choices}</select></label>
       <label class="field"><span>${provider.hasKey?"등록한 키 바꾸기 (선택)":"API 키"}</span><input class="input" name="key" type="password" autocomplete="off" spellcheck="false" placeholder="${provider.hasKey?"이 브라우저에 보관 중":"이 서비스에서 발급받은 API 키"}"></label>
       <div class="actions"><button class="btn" type="button" data-cloud-load>모델 목록 확인</button><button class="link-button" type="button" data-cloud-key>키 발급 안내</button></div>
-      ${menu.length?`<label class="field"><span>사용할 모델</span><select class="select" name="model">${menu.map(m=>`<option value="${esc(m)}"${m===model?" selected":""}>${esc(m)}</option>`).join("")}</select></label>`:""}
+      ${menu.length?`<label class="field"><span>사용할 모델</span><select class="select" name="model">${menu.map(m=>`<option value="${esc(m)}"${m===model?" selected":""}>${esc(m)}</option>`).join("")}</select></label><div aria-live="polite" data-guide-hint></div>`:""}
       <p class="hint">키는 이 브라우저에만 보관하고 문결 서버로 보내지 않습니다. 사용자가 AI 기능을 실행할 때 선택한 원문을 해당 회사에 보냅니다. 요금은 API 계정에 청구됩니다.</p>
       ${provider.hasKey?'<button class="link-button" data-cloud-clear type="button">이 브라우저에서 키 삭제</button>':""}</div>
       <div class="sheet-foot"><button class="btn" type="button" data-sheet-cancel>닫기</button><button class="btn primary" type="submit" ${menu.length?"":"disabled"}>이 모델 사용</button></div>`,
       onCancel:invalidate,onOpen:form=>{
         form.querySelector("[data-cloud-jobs]").onclick=chooseJobs;
         form.elements.service.onchange=()=>{id=form.elements.service.value;invalidate();draw();};
+        if(form.elements.model)window.MGModelGuide.bindPicker(form.elements.model,id);
         form.querySelector("[data-cloud-key]").onclick=()=>host.ai.keyPage(id);
         form.querySelector("[data-cloud-clear]")?.addEventListener("click",async()=>{const turn=++serial;try{const s=await host.ai.clearKey(id);if(turn!==serial)return;st=s;available=null;await mg.loadAIStatus();draw();}catch(e){mg.sheetError(e.message);}});
         form.querySelector("[data-cloud-load]").onclick=async e=>{

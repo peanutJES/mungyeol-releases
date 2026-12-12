@@ -65,25 +65,31 @@
   }
 
   // ---------------------------------------------------------------- 글자 모으기
-  const SKIP = ".mg-ai-draft, .mg-ai-imgwait, .mg-chart, .mg-shape, sup.inline-note, .mm-field, [contenteditable='false']";
-  const BLOCKS = "p,h1,h2,h3,h4,h5,h6,li,blockquote,td,th,pre,figcaption,div.caption";
-  function blocks() {
-    return [...editor.querySelectorAll(BLOCKS)].filter((b) => !b.querySelector(BLOCKS) && !b.closest(SKIP));
-  }
-  function runsOf(block) {
-    const w = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement?.closest(SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
-    const list = [];
-    let off = 0;
-    for (let n = w.nextNode(); n; n = w.nextNode()) { list.push({ node: n, start: off, end: off + n.length }); off += n.length; }
-    return { list, text: list.map((p) => p.node.data).join("") };
-  }
-  function rangeAt(list, s, e) {
-    const a = list.find((p) => p.end > s), b = list.find((p) => p.end >= e);
-    if (!a || !b || s >= e) return null;
-    const r = document.createRange();
-    r.setStart(a.node, s - a.start);
-    r.setEnd(b.node, e - b.start);
-    return r;
+  const SKIP = "br,hr,img,svg,math,video,audio,canvas,iframe,object,script,style,template,[hidden],.mg-ai-draft,.mg-ai-imgwait,.mg-chart,.mg-shape,.mg-eq,sup.inline-note,.mm-field,.trk-del,[contenteditable='false']";
+  const BLOCKS = "p,div,h1,h2,h3,h4,h5,h6,li,ol,ul,blockquote,table,tr,td,th,pre,figure,figcaption,section,article,dt,dd";
+  // 서식만 다른 글자는 이어서 찾는다. 줄·개체·칸·중첩 문단 앞뒤를 잇는 범위는
+  // 바꾸기 때 그 사이에 있는 그림이나 필드까지 삭제하므로 반드시 나눈다.
+  function textRuns() {
+    const runs = [];
+    let run;
+    function walk(n) {
+      if (n.nodeType === Node.TEXT_NODE) {
+        if (!n.length) return;
+        if (!run) { run = { parts: [], text: "" }; runs.push(run); }
+        const start = run.text.length;
+        run.text += n.data;
+        run.parts.push({ node: n, start, end: run.text.length });
+        return;
+      }
+      if (n.nodeType !== Node.ELEMENT_NODE) return;
+      if (n !== editor && n.matches(SKIP)) { run = null; return; }
+      const boundary = n.matches(BLOCKS);
+      if (boundary) run = null;
+      for (const child of n.childNodes) walk(child);
+      if (boundary) run = null;
+    }
+    walk(editor);
+    return runs;
   }
 
   // ---------------------------------------------------------------- 맞추기
@@ -105,19 +111,21 @@
   // 문단 글을 비교용 칸들로: 칸마다 허용 글자 모음과 원래 글의 [from, to)
   function unitsOf(text, o, mode) {
     const u = [];
-    for (let i = 0; i < text.length; i++) {
-      const ch = text[i];
+    let to = 0;
+    for (const ch of text) {
+      const from = to;
+      to += ch.length; // 글자 하나가 UTF-16 두 칸인 경우에도 DOM Range의 위치는 UTF-16 기준
       if (ch === "​") continue;
       if (o.noSpace && WS.test(ch)) continue;
       let alts = [ch];
       if (o.hanja && isHanja(ch)) { const rs = readingsOf(ch); if (rs.size) alts = [ch, ...rs]; }
-      if (mode === "cho") { u.push({ alts: alts.map(choOf), from: i, to: i + 1 }); continue; }
+      if (mode === "cho") { u.push({ alts: alts.map(choOf), from, to }); continue; }
       if (mode === "jamo") {
         const base = alts.length > 1 ? alts[1] : alts[0]; // 한자는 첫 읽기로 낱자를 나눈다
-        for (const j of jamoOf(base)) u.push({ alts: [o.matchCase ? j : lower(j)], from: i, to: i + 1 });
+        for (const j of jamoOf(base)) u.push({ alts: [o.matchCase ? j : lower(j)], from, to });
         continue;
       }
-      u.push({ alts: o.matchCase ? alts : alts.map(lower), from: i, to: i + 1 });
+      u.push({ alts: o.matchCase ? alts : alts.map(lower), from, to });
     }
     return u;
   }
@@ -165,10 +173,12 @@
   }
 
   // 찾을 서식
-  function fmtOk(r) {
+  function fmtOk(parts, s, e) {
     const f = st.fmt;
     if (f.bold == null && f.italic == null && f.underline == null && !f.color) return true;
-    const el = (r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement);
+    return parts.every((p) => p.end <= s || p.start >= e || matchesFormat(p.node.parentElement, f));
+  }
+  function matchesFormat(el, f) {
     if (!el) return false;
     const cs = getComputedStyle(el);
     if (f.bold != null && (parseInt(cs.fontWeight, 10) >= 600) !== f.bold) return false;
@@ -191,12 +201,13 @@
     const old = st.matches[st.cur];
     st.matches = [];
     if (q) {
-      for (const block of blocks()) {
-        const { list, text } = runsOf(block);
-        if (!text) continue;
-        for (const [s, e] of findInText(text, q, st.opts)) {
-          const r = rangeAt(list, s, e);
-          if (r && fmtOk(r)) st.matches.push({ r, block });
+      for (const { parts, text } of textRuns()) {
+        const hits = findInText(text, q, st.opts);
+        for (const [i, [s, e]] of hits.entries()) {
+          const r = MG.rangeFor(parts, s, e);
+          if (!r || !fmtOk(parts, s, e)) continue;
+          const josa = st.opts.josa && followingJosa(parts, text, e, hits[i + 1]?.[0]);
+          st.matches.push({ r, josa });
         }
       }
     }
@@ -211,11 +222,14 @@
   }
 
   // ---------------------------------------------------------------- 칠하기·움직이기
-  function paint(scroll) {
-    if (!CSS.highlights) return;
-    CSS.highlights.set("find-all", new Highlight(...st.matches.map((m) => m.r)));
+  function paint(scroll, preview = false) {
     const cur = st.matches[st.cur];
-    CSS.highlights.set("find-current", cur ? new Highlight(cur.r) : new Highlight());
+    if (CSS.highlights) {
+      const all = new Highlight();
+      for (const m of st.matches) all.add(m.r);
+      CSS.highlights.set("find-all", all);
+      CSS.highlights.set("find-current", cur ? new Highlight(cur.r) : new Highlight());
+    }
     const q = $("fr-q")?.value || "";
     const n = st.matches.length;
     $("fr-count").textContent = q ? (n ? (st.cur >= 0 ? `${st.cur + 1}/${n}` : `${n}곳`) : "없음") : "";
@@ -223,7 +237,8 @@
     if (cur && scroll) {
       const r = cur.r.getBoundingClientRect(), c = canvas.getBoundingClientRect();
       if (r.top < c.top + 60 || r.bottom > c.bottom - 60) canvas.scrollBy({ top: r.top - c.top - c.height * 0.4, behavior: "smooth" });
-      MG.ui.lastRange = cur.r.cloneRange();
+      // 검색어·방향을 고르는 동안에는 원래 커서가 ‘모두 바꾸기’의 기준이다.
+      if (!preview) MG.ui.lastRange = cur.r.cloneRange();
     }
   }
   function note(text, kind = "") {
@@ -237,8 +252,25 @@
     if (r && editor.contains(r.startContainer)) return r;
     const x = document.createRange(); x.setStart(editor, 0); x.collapse(true); return x;
   }
+  // 커서에 끝/시작이 맞닿은 반대편 낱말은 범위에 넣지 않는다.
+  const inDirection = (r, ref, up) => up
+    ? r.compareBoundaryPoints(Range.END_TO_START, ref) < 0
+    : r.compareBoundaryPoints(Range.START_TO_END, ref) > 0;
+  function matchIndex(up, test) {
+    if (!up) return st.matches.findIndex(test);
+    for (let i = st.matches.length - 1; i >= 0; i--) if (test(st.matches[i])) return i;
+    return -1;
+  }
+  function previewFromCaret() {
+    const ref = caretRef();
+    const up = st.dir === "up";
+    st.cur = matchIndex(up, (m) => inDirection(m.r, ref, up));
+    if (st.dir === "all" && st.cur < 0 && st.matches.length) st.cur = 0;
+    paint(true, true);
+  }
   // d: 1 = 아래로, -1 = 위로
   function step(d) {
+    flushQuery();
     if (st.stale) compute();
     const q = $("fr-q").value;
     if (!q) { $("fr-q").focus(); return; }
@@ -246,9 +278,8 @@
     if (!st.matches.length) { note(`‘${q}’을(를) 찾지 못했어요.`, "warn"); shake(); return; }
     const cur = st.matches[st.cur];
     const ref = cur ? cur.r : caretRef();
-    let i = -1;
-    if (d > 0) i = st.matches.findIndex((m) => (cur ? m.r.compareBoundaryPoints(Range.START_TO_START, ref) > 0 : m.r.compareBoundaryPoints(Range.START_TO_END, ref) >= 0));
-    else { for (let k = st.matches.length - 1; k >= 0; k--) if (st.matches[k].r.compareBoundaryPoints(Range.START_TO_START, ref) < 0) { i = k; break; } }
+    const eligible = (m) => cur ? d * m.r.compareBoundaryPoints(Range.START_TO_START, ref) > 0 : inDirection(m.r, ref, d < 0);
+    let i = matchIndex(d < 0, eligible);
     if (i < 0) {
       if (st.dir === "all" || st.wrapPending) { i = d > 0 ? 0 : st.matches.length - 1; st.wrapPending = false; note(d > 0 ? "처음부터 다시 찾았어요." : "끝에서부터 다시 찾았어요."); }
       else { st.wrapPending = true; note(d > 0 ? "문서 끝까지 찾았어요. 한 번 더 누르면 처음부터 찾아요." : "문서 처음까지 찾았어요. 한 번 더 누르면 끝에서부터 찾아요.", "info"); return; }
@@ -288,51 +319,44 @@
     sc.replaceData(so, sc.length - so, text);
     // 비어 버린 글자 꾸밈 요소는 걷어 낸다
     let n = sc.parentElement;
-    while (n && n !== editor && !n.matches(BLOCKS) && !n.textContent && !n.querySelector("img,br")) { const up = n.parentElement; n.remove(); n = up; }
+    while (n && n !== editor && !n.matches(BLOCKS) && !n.textContent && !n.querySelector(SKIP) && !n.hasAttribute("data-comment-id")) { const up = n.parentElement; n.remove(); n = up; }
     return { node: sc, offset: so + text.length };
   }
   // 조사 자동 교정
   const JOSA = [["으로써", "로써"], ["으로서", "로서"], ["으로", "로"], ["이랑", "랑"], ["이며", "며"], ["이나", "나"], ["을", "를"], ["이", "가"], ["은", "는"], ["과", "와"]];
-  function josaFix(end, word, block) {
-    const last = word[word.length - 1];
-    if (!last || !isSyl(last)) return;
-    const jong = parts(last)[2];
-    // 뒤따르는 글자 몇 개
-    const r = document.createRange();
-    try { r.setStart(end.node, end.offset); r.setEnd(block, block.childNodes.length); } catch { return; }
-    const after = r.toString().replace(/​/g, "").slice(0, 5);
+  // 같은 글 덩어리에서만 조사 범위를 잡는다. 다음 검색 결과에 포함된 조사는 따로 고치지 않는다.
+  function followingJosa(parts, text, end, nextStart = text.length) {
+    let i = end;
+    let after = "";
+    const offsets = [];
+    while (i < text.length && after.length < 5) {
+      if (text[i] !== "\u200b") { offsets.push(i); after += text[i]; }
+      i++;
+    }
     for (const [a, b] of JOSA) {
       const hit = after.startsWith(a) ? a : after.startsWith(b) ? b : null;
       if (!hit) continue;
-      const nxt = after[hit.length];
-      if (nxt && /[\p{L}\p{N}]/u.test(nxt)) return; // 뒤에 글자가 더 붙으면 조사가 아니다(‘사과나무’, ‘이다’)
-      const want = a.startsWith("으로") ? (jong && jong !== 8 ? a : b) : jong ? a : b;
-      if (want === hit) return;
-      // hit만큼의 범위(끝 자리부터, 빈칸 글자 건너뜀)
-      const w = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-      w.currentNode = end.node;
-      let node = end.node, off = end.offset, left = hit.length;
-      const rr = document.createRange();
-      let started = false;
-      while (node && left > 0) {
-        while (off < node.length && left > 0) {
-          if (node.data[off] !== "​") { if (!started) { rr.setStart(node, off); started = true; } left--; }
-          off++;
-        }
-        if (left > 0) { node = w.nextNode(); off = 0; }
-      }
-      if (!started || left > 0) return;
-      rr.setEnd(node, off);
-      write(rr, want);
+      const stop = offsets[hit.length - 1] + 1;
+      if (isWordChar(after[hit.length]) || stop > nextStart) return;
+      const r = MG.rangeFor(parts, offsets[0], stop);
+      if (r) return { r, a, b, hit };
       return;
     }
   }
   function replaceText(m) {
     const word = $("fr-r").value;
-    const end = write(m.r, word);
-    if (st.opts.josa && st.mode === "replace") josaFix(end, word, m.block);
+    const last = word[word.length - 1];
+    if (st.mode === "replace" && m.josa && last && isSyl(last)) {
+      const { r, a, b, hit } = m.josa;
+      const jong = parts(last)[2];
+      const want = jong && !(a.startsWith("으로") && jong === 8) ? a : b;
+      if (want !== hit) write(r, want);
+    }
+    return write(m.r, word);
   }
   function replaceOne() {
+    if (MG.doc.settings.readOnly) { note("읽기 전용 문서예요.", "warn"); return; }
+    flushQuery();
     if (st.stale) compute();
     const cur = st.matches[st.cur];
     if (!cur) { dirStep(); return; } // 한글처럼: 먼저 찾고, 한 번 더 누르면 바꾼다
@@ -340,19 +364,25 @@
     st.applying = true;
     MG.record();
     const at = cur.r.cloneRange();
-    try { replaceText(cur); } finally { st.applying = false; }
+    try {
+      const end = replaceText(cur);
+      // 바꾼 말 안에 원래 낱말이 있어도 새 글 뒤에서 이어 찾는다.
+      if (st.dir !== "up" && editor.contains(end.node)) { at.setStart(end.node, end.offset); at.collapse(true); }
+    } finally { st.applying = false; }
     MG.commit();
     compute();
     // 바꾼 자리 다음으로
     const back = st.dir === "up";
-    let i = -1;
-    if (!back) i = st.matches.findIndex((m) => m.r.compareBoundaryPoints(Range.START_TO_START, at) >= 0);
-    else { for (let k = st.matches.length - 1; k >= 0; k--) if (st.matches[k].r.compareBoundaryPoints(Range.START_TO_START, at) < 0) { i = k; break; } }
-    st.cur = i;
+    st.cur = matchIndex(back, (m) => {
+      const cmp = m.r.compareBoundaryPoints(Range.START_TO_START, at);
+      return back ? cmp < 0 : cmp >= 0;
+    });
     paint(true);
     note(st.matches.length ? "" : "모두 바꿨어요.");
   }
   function replaceAll() {
+    if (MG.doc.settings.readOnly) { note("읽기 전용 문서예요.", "warn"); return; }
+    flushQuery();
     if (st.stale) compute();
     const q = $("fr-q").value;
     if (!q) return;
@@ -361,7 +391,7 @@
     let list = st.matches.slice();
     if (st.dir !== "all") {
       const ref = caretRef();
-      list = list.filter((m) => (st.dir === "down" ? m.r.compareBoundaryPoints(Range.START_TO_END, ref) >= 0 : m.r.compareBoundaryPoints(Range.END_TO_START, ref) <= 0));
+      list = list.filter((m) => inDirection(m.r, ref, st.dir === "up"));
     }
     if (!list.length) { note(st.matches.length ? `${st.dir === "down" ? "커서 아래" : "커서 위"}에는 바꿀 곳이 없어요. 찾을 방향을 ‘문서 전체’로 바꿔 보세요.` : `‘${q}’을(를) 찾지 못했어요.`, "warn"); shake(); return; }
     st.applying = true;
@@ -498,12 +528,7 @@
     st.wrapPending = false;
     note("");
     compute();
-    if (st.matches.length && st.cur < 0) { // 커서 다음 것을 지금 자리로
-      const ref = caretRef();
-      const i = st.matches.findIndex((m) => m.r.compareBoundaryPoints(Range.START_TO_END, ref) >= 0);
-      st.cur = i < 0 ? 0 : i;
-      paint(true);
-    }
+    if (st.matches.length && st.cur < 0) previewFromCaret();
     const target = replace && $("fr-q").value ? $("fr-r") : $("fr-q");
     target.focus();
     target.select();
@@ -511,6 +536,8 @@
   function close(selectCurrent = true) {
     if (!st.open) return;
     st.open = false;
+    clearTimeout(qTimer); qTimer = 0;
+    clearTimeout(mTimer);
     const cur = st.matches[st.cur];
     panel.classList.add("leaving");
     setTimeout(() => { if (!st.open) { panel.hidden = true; panel.classList.remove("leaving"); } }, 180);
@@ -525,20 +552,19 @@
 
   // ---------------------------------------------------------------- 사용자 입력
   let qTimer = 0;
+  // 입력 직후 120ms 안에 바꾸기를 눌러도 이전 검색 결과를 고치지 않는다.
+  function flushQuery() {
+    if (!qTimer) return;
+    clearTimeout(qTimer); qTimer = 0;
+    st.wrapPending = false;
+    note("");
+    st.cur = -1;
+    compute();
+    if (st.matches.length) previewFromCaret();
+  }
   $("fr-q").addEventListener("input", () => {
     clearTimeout(qTimer);
-    qTimer = setTimeout(() => {
-      st.wrapPending = false;
-      note("");
-      st.cur = -1;
-      compute();
-      if (st.matches.length) {
-        const ref = caretRef();
-        const i = st.matches.findIndex((m) => m.r.compareBoundaryPoints(Range.START_TO_END, ref) >= 0);
-        st.cur = i < 0 ? 0 : i;
-        paint(true);
-      }
-    }, 120);
+    qTimer = setTimeout(flushQuery, 120);
   });
   panel.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); return; }
@@ -555,14 +581,14 @@
     const b = e.target.closest("button, input[type=checkbox]");
     if (!b) return;
     if (b.dataset.mode) { st.mode = b.dataset.mode; syncUI(); if (st.mode === "replace") $("fr-r").focus(); else $("fr-q").focus(); return; }
-    if (b.dataset.dir) { st.dir = b.dataset.dir; st.wrapPending = false; saveOpts(); syncUI(); return; }
+    if (b.dataset.dir) { st.dir = b.dataset.dir; st.wrapPending = false; saveOpts(); syncUI(); previewFromCaret(); return; }
     if (b.matches("input[data-opt]")) {
       const k = b.dataset.opt;
       st.opts[k] = b.checked;
       if (k === "wild" && b.checked && st.opts.jamo) st.opts.jamo = false;
       if (k === "jamo" && b.checked && st.opts.wild) st.opts.wild = false;
       saveOpts(); syncUI(); st.cur = -1; compute();
-      if (st.matches.length) { const ref = caretRef(); const i = st.matches.findIndex((m) => m.r.compareBoundaryPoints(Range.START_TO_END, ref) >= 0); st.cur = i < 0 ? 0 : i; paint(true); }
+      if (st.matches.length) previewFromCaret();
       return;
     }
     if (b.dataset.chip) { st.fmt[b.dataset.chip] = null; syncUI(); st.cur = -1; compute(); return; }

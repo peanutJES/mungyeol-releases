@@ -318,20 +318,13 @@
     cellDot.hidden = true;
     if (wholeTable) { wholeTable = null; if (!selected) frame.hidden = true; }
   }
-  function cellPosition(grid, cell) {
-    for (const [row, entries] of grid.entries()) {
-      const col = entries?.indexOf(cell) ?? -1;
-      if (col >= 0) return { row, col };
-    }
-    return null;
-  }
   function cellRectangle(a, b) {
-    const grid = window.MGFormula.grid(tableOf(a));
-    const start = cellPosition(grid, a), end = cellPosition(grid, b);
+    const { grid, positions } = window.MGTableResize.gridOf(tableOf(a));
+    const start = positions.get(a), end = positions.get(b);
     if (!start || !end) return [];
-    const top = Math.min(start.row, end.row), left = Math.min(start.col, end.col);
-    const bottom = Math.max(start.row + (a.rowSpan || 1), end.row + (b.rowSpan || 1));
-    const right = Math.max(start.col + a.colSpan, end.col + b.colSpan);
+    const top = Math.min(start.r, end.r), left = Math.min(start.c, end.c);
+    const bottom = Math.max(start.r + start.rs, end.r + end.rs);
+    const right = Math.max(start.c + start.cs, end.c + end.cs);
     const result = new Set();
     for (let row = top; row < bottom; row++) {
       for (let col = left; col < right; col++) if (grid[row]?.[col]) result.add(grid[row][col]);
@@ -355,10 +348,11 @@
   }
   function selectTablePart(cell, part) {
     if (!inEditor(cell)) return;
-    const grid = window.MGFormula.grid(tableOf(cell)), p = cellPosition(grid, cell);
+    const { grid, positions } = window.MGTableResize.gridOf(tableOf(cell));
+    const p = positions.get(cell);
     if (!p) return;
-    const selected = part === "row" ? grid.slice(p.row, p.row + (cell.rowSpan || grid.length)).flat()
-      : part === "column" ? grid.flatMap(row => row.slice(p.col, p.col + cell.colSpan)) : [cell];
+    const selected = part === "row" ? grid.slice(p.r, p.r + p.rs).flat()
+      : part === "column" ? grid.flatMap(row => row.slice(p.c, p.c + p.cs)) : [cell];
     selectCells([...new Set(selected.filter(Boolean))], cell, cell);
   }
   function tableSelectionItems(cell) {
@@ -473,13 +467,13 @@
     }
     const delta = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[e.key];
     if (delta && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      const grid = window.MGFormula.grid(tableOf(cellFocus));
-      const pos = cellPosition(grid, cellFocus);
+      const { grid, positions } = window.MGTableResize.gridOf(tableOf(cellFocus));
+      const pos = positions.get(cellFocus);
       if (!pos) return;
       e.preventDefault();
       const [dy, dx] = delta;
-      const row = pos.row + (dy > 0 ? cellFocus.rowSpan || 1 : dy);
-      const col = pos.col + (dx > 0 ? cellFocus.colSpan : dx);
+      const row = pos.r + (dy > 0 ? pos.rs : dy);
+      const col = pos.c + (dx > 0 ? pos.cs : dx);
       const next = grid[row]?.[col];
       if (next) selectCells(cellRectangle(cellAnchor, next), cellAnchor, next);
     } else if (delta || e.key === "Home" || e.key === "End" || e.key === "Tab") clearCells();

@@ -565,8 +565,8 @@
   // 브라우저 기본 되돌리기는 문단 서식·표·그림을 직접 바꾼 작업을 기록하지 못해, 본문 사본을 쌓아 되돌린다.
   // 그림 데이터는 사본마다 복사하지 않게 짧은 이름으로 바꿔 둔다.
   const history = { undo: [], redo: [], cur: null, timer: 0, restoring: false, imgIds: new Map(), imgById: new Map() };
-  const TRANSIENT = /\bmg-(table-active|selected|cell-sel|cells|doomed|removing|fnbreak)\b/;
-  const TRANSIENT_ONE = /^mg-(table-active|selected|cell-sel|cells|doomed|removing|fnbreak)$/;
+  const TRANSIENT = /\bmg-(table-active|selected|cell-sel|cells|doomed|removing|fnbreak|flash)\b/;
+  const TRANSIENT_ONE = /^mg-(table-active|selected|cell-sel|cells|doomed|removing|fnbreak|flash)$/;
   function clearFontMeasurements(root) {
     root.querySelectorAll("[data-hwp-ink]").forEach(node => node.removeAttribute("data-hwp-ink"));
     root.querySelectorAll('[style*="--hwp-font-space"], [style*="--hwp-space"], [style*="--hwp-decoration"]').forEach(node => {
@@ -2874,6 +2874,7 @@
     const home = $("ai-home");
     if ($("ai-thread").childElementCount) { home.innerHTML = ""; return; }
     const ready = ai.status?.ready;
+    const guide = window.MGModelGuide.home(ai.status?.current);
     if (isAndroid && !wideAndroid.matches) {
       const reviews = AI_ACTIONS.filter(a => ["proof", "review"].includes(a.id));
       const writing = AI_ACTIONS.filter(a => !reviews.includes(a));
@@ -2881,7 +2882,7 @@
         const label = a.id === "review" ? "논리 검토" : a.label;
         return `<button type="button" data-ai-action="${a.id}"><span class="ai-action-icon">${icon(a.icon)}</span><span><strong>${esc(label)}</strong>${details ? `<small>${esc(a.sub)}</small>` : ""}</span></button>`;
       }
-      home.innerHTML = `<h3>문서 검토</h3><div class="mobile-ai-reviews">${reviews.map(a => actionButton(a, true)).join("")}</div>
+      home.innerHTML = `${guide}<h3>문서 검토</h3><div class="mobile-ai-reviews">${reviews.map(a => actionButton(a, true)).join("")}</div>
         <h3>글쓰기 도구</h3><div class="mobile-ai-writing">${writing.map(a => actionButton(a)).join("")}</div>
         ${ready ? (window.MGPolicy?.line(ai.status.current?.id) || "") + (window.MGTeam?.chip() || "") : ""}`;
       return;
@@ -2889,8 +2890,8 @@
     const orbit = `<div class="ai-orbit">${PROVIDER_ORDER.map((id) => `<span class="tile">${brand(id)}</span>`).join("")}</div>`;
     const actions = `<div class="ai-section-title">빠른 작업</div><div class="group ai-actions">${AI_ACTIONS.map((a) => `<button type="button" class="row" data-ai-action="${a.id}"><span class="row-icon">${icon(a.icon)}</span><span class="row-title"><strong>${a.label}</strong><span class="row-sub">${a.sub}</span></span><span class="row-chevron">${icon("chevronRight")}</span></button>`).join("")}</div>`;
     home.innerHTML = ready
-      ? `<div class="ai-hero" style="padding-bottom:6px"><h2>무엇을 도와드릴까요?</h2><p>글을 고르고 작업을 누르거나, 아래 칸에 직접 부탁해 보세요.</p>${window.MGPolicy?.line(ai.status?.current?.id) || ""}${window.MGTeam?.chip() || ""}</div>${actions}`
-      : `<div class="ai-hero">${orbit}<h2>AI와 함께 쓰기</h2><p>Claude, ChatGPT, Gemini, Grok 가운데 쓰는 AI의 API 키를 넣으면 문서 안에서 바로 다듬고 요약해요.</p><button type="button" class="btn primary" data-action="ai-settings">AI 연결하기</button></div>${actions}`;
+      ? `<div class="ai-hero" style="padding-bottom:6px"><h2>무엇을 도와드릴까요?</h2><p>글을 고르고 작업을 누르거나, 아래 칸에 직접 부탁해 보세요.</p>${window.MGPolicy?.line(ai.status?.current?.id) || ""}${window.MGTeam?.chip() || ""}</div>${guide}${actions}`
+      : `<div class="ai-hero">${orbit}<h2>AI와 함께 쓰기</h2><p>Claude, ChatGPT, Gemini, Grok 가운데 쓰는 AI의 API 키를 넣으면 문서 안에서 바로 다듬고 요약해요.</p><button type="button" class="btn primary" data-action="ai-settings">AI 연결하기</button></div>${guide}${actions}`;
   }
   wideAndroid?.addEventListener("change", renderAIHome);
   function resetAIThread() {
@@ -3003,7 +3004,7 @@
     user.className = "msg msg-user";
     user.innerHTML = `<div class="bubble">${esc(shown)}</div>${!follow && ctx.text ? `<div class="ctx">${scope === "document" ? "문서 전체" : "고른 글"} ${nf(Array.from(ctx.text).length)}자</div>` : ""}`;
     thread.append(user);
-    const cur = ai.status?.current || ai.status?.providers?.find(provider => provider.id === assignment?.using);
+    const cur = ai.status?.providers?.find(provider => provider.id === assignment?.using) || ai.status?.current;
     const msg = document.createElement("div");
     msg.className = "msg msg-ai";
     const who = together
@@ -3059,6 +3060,7 @@
         body.innerHTML = `<span class="thinking"><i></i><i></i><i></i></span> <span class="local-note">${label}${pct}</span>`;
       });
     }
+    const started = performance.now();
     const res = await host.ai.ask(id, { action: follow ? "chat" : action, prompt: follow ? prompt : prompt, context: ctx.text, scope, title: doc.title, lang, history: follow ? ai.history : [] }, (piece) => {
       if (turn !== ai.turn) return;
       acc += piece;
@@ -3079,9 +3081,19 @@
     }
     body.innerHTML = renderAIReply(res.text);
     if (res.collaboration?.participants?.length > 1) {
-      const names = res.collaboration.participants.map(participant => participant.label).join(" · ");
+      const names = res.collaboration.participants.map(p => [p.label, p.model].filter(Boolean).join(" ")).join(" · ");
       msg.querySelector(".who").innerHTML = `<span class="tile sm">${icon("sparkles")}</span><b>공동 검토</b><span>${esc(names)}</span>`;
+    } else {
+      // 기능별 지정이나 재시도로 기본 AI와 실제 응답자가 다를 수 있다.
+      const provider = res.provider || cur?.id;
+      const actual = ai.status?.providers?.find(p => p.id === provider);
+      const model = res.verifiedModel || res.model || actual?.model || "";
+      msg.querySelector(".who").innerHTML = `<span class="tile sm">${brand(provider)}</span><b>${esc(actual?.label || provider || "AI")}</b><span>${esc(model)}</span>`;
     }
+    const elapsed = document.createElement("small");
+    elapsed.title = "요청부터 답변 완료까지 걸린 시간";
+    elapsed.textContent = `${((performance.now() - started) / 1000).toFixed(1)}초`;
+    msg.querySelector(".who").append(elapsed);
     if (follow) ai.history.push({ role: "user", text: prompt.trim() });
     else ai.history = [{ role: "user", text: res.first }];
     ai.history.push({ role: "assistant", text: res.text });
@@ -3213,20 +3225,20 @@
       const cur = st.current?.id === "local" ? st.current.local : null;
       const foundRows = local.found.map((x) => {
         const using = cur && cur.id === x.id;
-        return `<div class="row local-row${using ? " using" : ""}"><span class="row-icon">${icon(x.source === "server" ? "globe" : "chip")}</span><span class="row-title"><strong>${esc(x.name)}</strong><span class="row-sub">${esc(x.from)}${x.sizeGB ? ` · ${gb(x.sizeGB)}` : ""} · ${FIT[x.fit] || ""}</span></span>${using ? `<span class="using-tag">${icon("check")}쓰는 중</span>` : `<button type="button" class="pill${x.fit === "big" ? "" : " blue"}" data-local-use="${esc(x.id)}"${x.fit === "big" || busy ? " disabled" : ""}>쓰기</button>`}</div>`;
+        return `<div class="row local-row${using ? " using" : ""}"><span class="row-icon">${icon(x.source === "server" ? "globe" : "chip")}</span><span class="row-title"><strong>${esc(x.name)}</strong><span class="row-sub">${esc(window.MGModelGuide.line("local", x.name))}</span><span class="row-sub">${esc(x.from)}${x.sizeGB ? ` · ${gb(x.sizeGB)}` : ""} · ${FIT[x.fit] || ""}</span></span>${using ? `<span class="using-tag">${icon("check")}쓰는 중</span>` : `<button type="button" class="pill${x.fit === "big" ? "" : " blue"}" data-local-use="${esc(x.id)}"${x.fit === "big" || busy ? " disabled" : ""}>쓰기</button>`}</div>`;
       }).join("");
       const catRows = local.catalog.map((c) => {
         const right = c.have
           ? `<button type="button" class="pill" data-local-use="${esc(c.have.id)}"${busy ? " disabled" : ""} title="${esc(c.have.from)}에 이미 있어요">이미 있음 · 쓰기</button>`
           : busy?.id === c.id ? "" : `<button type="button" class="pill blue" data-local-dl="${esc(c.id)}"${c.fit === "big" || busy ? " disabled" : ""}>${icon("download")}받기 ${gb(c.sizeGB)}</button>`;
-        return `<div class="row local-row"><span class="row-icon">${icon("download")}</span><span class="row-title"><strong>${esc(c.name)} <span class="tier">${esc(c.tier || "")}</span></strong><span class="row-sub">${esc(c.summary || "")}</span><span class="row-sub">${esc(c.maker || "")} · ${esc(c.license || "")} · ${FIT[c.fit] || ""}</span>${busy?.id === c.id ? progressRow() : ""}</span>${right}</div>`;
+        return `<div class="row local-row"><span class="row-icon">${icon("download")}</span><span class="row-title"><strong>${esc(c.name)} <span class="tier">${esc(c.tier || "")}</span></strong><span class="row-sub">${esc(window.MGModelGuide.line("local", c.id))}</span><span class="row-sub">${esc(c.maker || "")} · ${esc(c.license || "")} · ${FIT[c.fit] || ""}</span>${busy?.id === c.id ? progressRow() : ""}</span>${right}</div>`;
       }).join("");
       const lp = prov("local");
       return `<div class="machine">${icon("chip")}<span><strong>${esc(m.gpu || "그래픽 카드 없음")}</strong>${m.vramGB ? (m.unified ? ` · GPU가 쓸 수 있는 메모리 ${m.vramGB}GB` : ` · 그래픽 메모리 ${m.vramGB}GB`) : ""} · 메모리 ${m.ramGB}GB${m.unified ? "(통합)" : ""} · 남은 공간 ${m.freeGB}GB</span><button type="button" class="link-button" data-ai="rescan">다시 찾기</button></div>
         ${busy && !local.catalog.some((c) => c.id === busy.id) ? progressRow() : ""}
         ${local.serverOnly ? "" : modelStorageRow("text", local.directory, busy)}
         <div class="field"><span>${local.serverOnly ? "실행 중인 모델 서버" : "이 컴퓨터에 이미 있는 모델"} ${local.found.length ? `(${local.found.length})` : ""}</span>${local.found.length ? `<div class="group">${foundRows}</div>` : `<p class="hint left">${local.serverOnly ? "LM Studio 또는 Ollama에서 모델을 실행한 후 연결해 주세요." : "LM Studio·Ollama·Folane에서 받아 둔 모델을 찾지 못했어요. 아래에서 받을 수 있어요."}</p>`}</div>
-        ${local.serverOnly ? "" : `<div class="field"><span>${isMac ? "이 Mac" : "이 PC"} 사양으로 받을 수 있는 모델</span><div class="group">${catRows}</div><p class="hint left">같은 모델(양자화 방식만 다른 것 포함)이 이미 있으면 받지 않고 그대로 써요. 받은 모델은 인터넷 없이 돌아가고 요금이 없어요.</p></div>`}
+        ${local.serverOnly ? "" : `<div class="field"><span>${isMac ? "이 Mac" : "이 PC"} 사양으로 받을 수 있는 모델</span><div class="group">${catRows}</div><div class="guide-sources">${window.MGModelGuide.references("local", local.catalog.map(c => c.id))}</div><p class="hint left">평가는 원본 모델 기준이라 압축 방식과 기기에 따라 결과가 달라요. 같은 모델이 이미 있으면 그대로 써요. 받은 모델은 인터넷 없이 돌아가고 요금이 없어요.</p></div>`}
         <p class="hint left local-img-hint">${icon("imageAI")}그림 모델은 왼쪽의 <button type="button" class="link-button" data-prov="localimg">내 컴퓨터 이미지용 AI</button>에서 따로 받아요.</p>
         <details class="adv"${fetchedBy.local ? " open" : ""}><summary>다른 서버 주소로 연결(LM Studio 서버·Ollama 등)</summary><div class="field"><span>주소</span><input class="input" name="base" value="${esc(ui.localBase || st.localBase || "")}" spellcheck="false"></div>${fetchedBy.local ? modelList(fetchedBy.local, lp) : '<button type="button" class="btn" data-ai="load">모델 목록 불러오기</button>'}</details>`;
     };
@@ -3234,8 +3246,10 @@
     const modelList = (models, p) => {
       const cur = st.provider === p.id ? p.model : null;
       const mine = p.model && models.models.includes(p.model) ? p.model : null;
-      const rows = models.models.map((mm) => `<label class="row model-row${mm === cur ? " using" : ""}" data-model-row="${esc(mm)}"><input type="radio" name="model" value="${esc(mm)}"${mm === (mine || null) ? " checked" : ""} data-model-pick><span class="radio"></span><span class="row-title"><code>${esc(mm)}</code>${mm === models.recommended ? '<span class="rec">추천</span>' : ""}${mm === cur ? `<span class="using-tag">${icon("check")}쓰는 중</span>` : ""}<span class="row-sub">${esc(models.descriptions?.[mm] || "")}</span></span></label>`).join("");
-      return `<div class="field model-field"><span>모델 <small class="field-sub">최신 모델부터 · 누르면 바로 써요</small></span>${models.models.length > 8 ? `<input class="input model-filter" type="search" placeholder="모델 찾기 (예: opus, mini, flash)" data-model-filter spellcheck="false">` : ""}<div class="group models">${rows}</div></div>`;
+      const rows = models.models.map((mm) => `<label class="row model-row${mm === cur ? " using" : ""}" data-model-row="${esc(mm)}"><input type="radio" name="model" value="${esc(mm)}"${mm === (mine || null) ? " checked" : ""} data-model-pick><span class="radio"></span><span class="row-title"><code>${esc(mm)}</code>${mm === cur ? `<span class="using-tag">${icon("check")}쓰는 중</span>` : ""}<span class="row-sub">${esc(window.MGModelGuide.line(p.id, mm))}</span></span></label>`).join("");
+      return `<div class="field model-field"><span>모델 <small class="field-sub">누르면 바로 써요 · 용도로도 검색할 수 있어요</small></span>${models.models.length > 3 ? `<input class="input model-filter" type="search" placeholder="모델명이나 용도 검색 (한국어, 창작, 요약)" data-model-filter spellcheck="false">` : ""}<div class="group models">${rows}</div>
+        <small data-model-empty hidden>조건에 맞는 모델이 없어요.</small>
+        <details class="guide-ref"><summary>평가 기준과 출처</summary><p>${window.MGModelGuide.note}</p>${window.MGModelGuide.references(p.id, models.models)}</details></div>`;
     };
     const nowStrip = (p) => {
       if (!p || p.id === "apple") return "";
@@ -3312,7 +3326,7 @@
         : loading[p.id] ? `<div class="field model-field"><span>모델</span><div class="model-skel"><span class="spinner"></span> ${esc(p.label)}에서 쓸 수 있는 모델을 불러오는 중…</div></div>`
         : p.hasKey ? `<button type="button" class="btn" data-ai="load">모델 목록 다시 불러오기</button>` : "";
       const body = isApple
-        ? `<div class="field"><strong>이 Mac의 Apple Intelligence</strong><p role="status">${esc(p.availability?.message || (p.ready ? "사용할 수 있습니다." : "현재 사용할 수 없습니다."))}</p><input type="hidden" name="model" value="apple-system"><button class="btn" type="button" data-ai="apple-refresh">상태 다시 확인</button></div>`
+        ? `<div class="field"><strong>이 Mac의 Apple Intelligence</strong><p role="status">${esc(p.availability?.message || (p.ready ? "사용할 수 있습니다." : "현재 사용할 수 없습니다."))}</p>${window.MGModelGuide.details("apple", "apple-system")}<input type="hidden" name="model" value="apple-system"><button class="btn" type="button" data-ai="apple-refresh">상태 다시 확인</button></div>`
         : isLocal ? localBlock() : `${keyBlock}<div data-models>${listArea}</div>`;
       return `${closeX}<div class="ai-setup-body">
             <div class="ai-setup-title"><span class="tile lg">${brand(p.id)}</span><div><h3>${esc(isLocal ? "내 컴퓨터 글쓰는 AI" : isApple ? "Apple Intelligence 글쓰기" : p.label)}</h3><small>${esc(isLocal ? "글 모델 · LM Studio·Ollama·Folane" : isApple ? "시스템 언어 모델 · Apple · 이 Mac에서 실행" : p.company || "")}</small></div></div>
@@ -3472,6 +3486,7 @@
       if (!f) return;
       const q = f.value.trim().toLowerCase();
       sheetForm.querySelectorAll("[data-model-row]").forEach((r) => { r.hidden = !!q && !r.dataset.modelRow.toLowerCase().includes(q) && !r.textContent.toLowerCase().includes(q); });
+      sheetForm.querySelector("[data-model-empty]").hidden = !!sheetForm.querySelector("[data-model-row]:not([hidden])");
     };
     sheetForm.onchange = (e) => { if (e.target.matches("[data-model-pick]")) useModel(e.target.value); };
     sheetForm.onpaste = (e) => { if (e.target.matches("[data-key-input]")) setTimeout(verifyKey, 30); };
@@ -3663,6 +3678,7 @@
     "zoom-reset": () => setZoom(100),
     "zoom-fit-width": () => fitZoom("width"),
     "ai-settings": () => openAISetup(),
+    "ai-guide": () => window.MGModelGuide.open(ai.status),
     "ai-new": resetAIThread,
   };
   function runAction(name, el) {

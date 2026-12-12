@@ -53,6 +53,7 @@
       button("cancel").hidden = !loggingIn;
       button("retry-models").hidden = true;
       model.closest("label").hidden = true;
+      root.querySelector("[data-guide-hint]").replaceChildren();
       const selectedModel = model.value;
       model.replaceChildren();
       message.textContent = loggingIn ? signInStages[state.signInStage] || waitingForBrowser : notice || state.lastSignInError?.message || (!state.available ? state.reason : state.signedIn
@@ -75,6 +76,7 @@
       for (const id of catalog.models) model.add(new Option(catalog.descriptions?.[id] || id, id));
       model.value = [selectedModel, current, catalog.recommended].find(id => catalog.models.includes(id)) || catalog.models[0];
       model.closest("label").hidden = false;
+      window.MGModelGuide.bindPicker(model, provider);
       submit.disabled = !model.value;
     }
     const fail = error => { if (active && root?.isConnected) message.textContent = error.message || "구독 연결을 확인하지 못했습니다."; };
@@ -83,7 +85,7 @@
         <p>문결에서 교정이나 논리 검토를 실행하면 선택한 원문과 지시를 OpenAI에 보냅니다. 사용량은 동의한 ChatGPT 플랜에 반영됩니다. 로그인 정보는 이 기기에 저장됩니다.</p>
         <p role="status" aria-live="polite" data-plan-status>연결 상태를 확인하고 있습니다.</p>
         <div class="actions"><button type="button" class="btn" data-plan="login" hidden>Continue with ChatGPT</button><button type="button" class="btn" data-plan="cancel" hidden>로그인 취소</button><button type="button" class="btn" data-plan="logout" hidden>연결 해제</button></div>
-        <label class="field" hidden><span>사용할 모델</span><select name="model" class="select"></select></label>
+        <label class="field" hidden><span>사용할 모델</span><select name="model" class="select"></select></label><div aria-live="polite" data-guide-hint></div>
         <button type="button" class="btn" data-plan="retry-models" hidden>모델 목록 다시 불러오기</button>
         <div class="actions"><button type="button" class="link-button" data-plan="usage">ChatGPT 사용량</button><button type="button" class="link-button" data-plan="back">다른 AI 연결</button></div></div>
         <div class="sheet-foot"><button class="btn" type="button" data-sheet-cancel>닫기</button><button class="btn primary" type="submit" disabled>이 모델 사용</button></div>`,

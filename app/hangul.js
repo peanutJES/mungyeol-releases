@@ -448,7 +448,7 @@
       doc.charShapes[num(c.a.id)] = {
         size: num(c.a.height, 1000),
         color: hexColor(c.a.textColor) || "#000000",
-        shade: hexColor(c.a.shadeColor),
+        shade: hexColor(c.a.shadeColor), dotAbove: c.a.symMark === "DOT_ABOVE",
         bold: !!kid(c, "bold"), italic: !!kid(c, "italic"),
         underline: !!(ul && ul.a.type && ul.a.type !== "NONE"), underlineColor: ul && hexColor(ul.a.color),
         strike: !!(so && so.a.shape && so.a.shape !== "NONE" && so.a.shape !== "3D"), // ‘3D’는 한글이 취소선 없음에 쓰는 값이다
@@ -716,6 +716,7 @@
 
   function hwpxTable(t, doc, section) {
     const o = hwpxBox(t, "tbl");
+    o.repeatHeader = /^(1|true)$/i.test(t.a.repeatHeader || "");
     o.rows = num(t.a.rowCnt); o.cols = num(t.a.colCnt); o.bf = num(t.a.borderFillIDRef); o.spacing = num(t.a.cellSpacing);
     const im = kid(t, "inMargin") || { a: {} };
     const tableIn = [num(im.a.left, 510), num(im.a.right, 510), num(im.a.top, 141), num(im.a.bottom, 141)];
@@ -726,7 +727,7 @@
       o.cells.push({
         c: num(ad.a.colAddr), r: num(ad.a.rowAddr), cs: Math.max(1, num(sp.a.colSpan, 1)), rs: Math.max(1, num(sp.a.rowSpan, 1)),
         w: num(sz.a.width), h: num(sz.a.height), m: tc.a.hasMargin === "1" ? [num(cm.a.left), num(cm.a.right), num(cm.a.top), num(cm.a.bottom)] : tableIn,
-        bf: num(tc.a.borderFillIDRef), valign: sub.a.vertAlign || "TOP",
+        bf: num(tc.a.borderFillIDRef), valign: sub.a.vertAlign || "TOP", header: /^(1|true)$/i.test(tc.a.header || ""),
         paras: kids(sub, "p").map((q) => hwpxPara(q, doc, section)),
       });
     }

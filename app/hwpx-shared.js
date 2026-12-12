@@ -940,7 +940,8 @@ class Builder {
     if (/\b(doc-subtitle|paper-deck)\b/.test(cls)) { b.lh = 145; own.next = 1.4 * em * 100; }
     if (/\bpaper-kicker\b/.test(cls)) own.next = 0.6 * em * 100;
     if (/\bcaption\b/.test(cls)) b.align = "CENTER";
-    if (tag === "p" && !ctx.inCell) own.next = Math.max(own.next, 0.55 * em * 100);
+    // 본문 p의 기본 여백은 편집기와 같은 0이다. 차례 항목만 ribbon.css의 아래 간격을 준다.
+    if (tag === "p" && /\bdoc-style-toc-(?:[1-9]|10)\b/.test(cls)) own.next = 0.25 * em * 100;
     if (tag === "blockquote") { own.prev = own.next = em * 100; b.left = (b.left || 0) + em * 100 + 300; b.quote = true; }
     if (tag === "li") own.prev = own.next = 0.15 * em * 100;
     if ((tag === "ul" || tag === "ol") && !ctx.list) own.next = 0.6 * em * 100;
@@ -1058,7 +1059,7 @@ class Builder {
         }
         if (ctx.pre) { // <pre>·white-space:pre 안: 공백은 그대로, 줄바꿈은 줄 바꿈으로, 탭은 한글 탭(<hp:tab/>)으로
           t.replace(/\r\n?/g, "\n").split("\n").forEach((line, i) => {
-            if (i) st.br(ctx);
+            if (i) st.br(ctx, true);
             line.split("\t").forEach((part, j) => {
               if (j) st.ensure(ctx).items.push({ k: "tab", cs: ctx.cs });
               if (part) st.ensure(ctx).items.push({ k: "t", s: part.replace(/\u00a0/g, " "), cs: ctx.cs });
@@ -1072,7 +1073,7 @@ class Builder {
         if (!st.cur && (!/[^\u0001 ]/.test(t) && !(ctx.paraLike && /[^\u0001]/.test(t)))) return;
         st.ensure(ctx).items.push({ k: "t", s: t, cs: ctx.cs });
       },
-      br(ctx) { const p = st.ensure(ctx); p.items.push({ k: "br", cs: ctx.cs }); p.forced = true; },
+      br(ctx, fromText = false) { const p = st.ensure(ctx); p.items.push({ k: "br", cs: ctx.cs, fromText }); p.forced = true; },
       obj(xml, ctx, plain, isObj = false) { const p = st.ensure(ctx); p.items.push({ k: "x", xml, cs: ctx.cs, plain: plain || "", obj: isObj }); p.forced = true; },
       push(p) {
         if (st.pageBreak && !inCell) { p.pageBreak = true; st.pageBreak = false; }
@@ -1098,7 +1099,9 @@ class Builder {
           if (it.s) atStart = it.s.endsWith(" ");
         }
         p.items = items.filter((it) => it.k !== "t" || it.s);
-        while (p.items.length && p.items[p.items.length - 1].k === "br") p.items.pop();
+        // 문단 끝 <br>는 마지막 한 개만 커서 자리표다. 앞선 Shift+Enter와 보존 공백의 개행은 남긴다.
+        const last = p.items.at(-1);
+        if (last?.k === "br" && !last.fromText) p.items.pop();
         if (!p.items.length && !p.forced) return;
         st.push(p);
       },
@@ -1481,7 +1484,7 @@ class Builder {
     const collect = (n, head, background) => {
       for (const k of n.kids || []) {
         if (k.text != null) continue;
-        if (k.tag === "tr") rows.push({ node: k, background: backgroundOf(k, background), head: head || k.kids.every((c) => c.text != null || c.tag === "th") });
+        if (k.tag === "tr") rows.push({ node: k, group: n, background: backgroundOf(k, background), head: head || k.kids.every((c) => c.text != null || c.tag === "th") });
         else if (k.tag === "thead") collect(k, true, backgroundOf(k, background));
         else if (k.tag === "tbody" || k.tag === "tfoot") collect(k, false, backgroundOf(k, background));
         else if (k.tag === "caption") caption.push(k);
@@ -1493,6 +1496,11 @@ class Builder {
     for (const row of rows) { row.head = headTop && row.head; headTop = row.head; }
     for (const c of caption) this.block({ ...c, tag: "p", attrs: { ...c.attrs, class: "caption" } }, ctx, st);
     if (!rows.length) return;
+    // rowspan=0은 같은 행 그룹의 끝까지다. 큰 양수도 다음 thead·tbody·tfoot을 침범하지 않는다.
+    for (let r = rows.length - 1; r >= 0; r--) {
+      const next = rows[r + 1];
+      rows[r].remaining = next?.group === rows[r].group ? next.remaining + 1 : 1;
+    }
     // 칸 자리 잡기(rowspan·colspan)
     const cells = [], taken = [];
     rows.forEach((row, r) => {
@@ -1502,7 +1510,7 @@ class Builder {
         while (taken[r] && taken[r][c]) c++;
         const cs = clamp(parseInt(td.attrs.colspan, 10) || 1, 1, 64);
         let rs = parseInt(td.attrs.rowspan, 10);
-        rs = rs === 0 ? rows.length - r : clamp(rs || 1, 1, rows.length - r);
+        rs = rs === 0 ? row.remaining : clamp(rs || 1, 1, row.remaining);
         for (let y = r; y < r + rs; y++) for (let x = c; x < c + cs; x++) (taken[y] ||= [])[x] = true;
         cells.push({ r, c, cs, rs, node: td, head: row.head, background: backgroundOf(td, row.background) });
         c += cs;
@@ -2117,7 +2125,9 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
             }
           }
         }
-        cells.push(`<td${cell.cs > 1 ? ` colspan="${cell.cs}"` : ""}${cell.rs > 1 ? ` rowspan="${cell.rs}"` : ""} style="${style.join(";")}">${inner || "<br>"}</td>`);
+        // 한글의 머리행 반복은 표와 셀 양쪽에서 켜져 있을 때만 복원한다.
+        const tag = t.repeatHeader && cell.header ? "th" : "td";
+        cells.push(`<${tag}${cell.cs > 1 ? ` colspan="${cell.cs}"` : ""}${cell.rs > 1 ? ` rowspan="${cell.rs}"` : ""} style="${style.join(";")}">${inner || "<br>"}</${tag}>`);
       }
       rows.push(`<tr>${cells.join("")}</tr>`);
     }
@@ -2175,6 +2185,7 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
     st.push(`letter-spacing:${Number(tracking.toFixed(4))}pt`);
     st.push(`--hwp-font-space:${c.useFontSpace ? 1 : 0}`, `font-kerning:${c.useKerning ? "normal" : "none"}`);
     if (ratio !== 100 && ratio >= 50 && ratio <= 200) st.push(`font-stretch:${ratio}%`);
+    if (c.dotAbove) st.push("text-emphasis:filled dot", "text-emphasis-position:over right");
     if (c.sup || c.sub) st.push(`vertical-align:${c.sup ? "super" : "sub"}`);
     return st.join(";");
   }
@@ -2290,6 +2301,8 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
       flush();
     }
     if (activeLink != null) html += "</a>";
+    // 문단 끝 줄 바꿈 뒤에도 커서를 둘 수 있게 크로미엄의 마지막 빈 줄 자리표를 복원한다.
+    if (p.text.at(-1) === "\n") html += "<br>";
     linkState.id = activeLink;
     linkState.href = activeLink == null ? null : activeHref;
     html += closeMemos();

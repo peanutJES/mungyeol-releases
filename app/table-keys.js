@@ -221,11 +221,9 @@
     if (i >= 0 && i < list.length - 1) { caretIn(list[i + 1]); return; }
     // 마지막 칸: 아래에 줄을 더하고 새 줄 첫 칸으로(한글·워드처럼)
     if (readOnly() || locked(table)) return;
-    const row = cell.parentElement;
     caretIn(cell);
     MG.record();
-    R().tableOp("rowBelow");
-    const added = row.nextElementSibling;
+    const added = R().tableOp("rowBelow");
     if (added?.cells?.[0] && inEditor(added)) caretIn(added.cells[0]);
   }
   // 한글의 Shift+Tab(내어쓰기): 커서 자리를 둘째 줄부터의 시작 자리로 삼는다. 첫 줄 자리는 그대로 둔다.

@@ -1605,3 +1605,32 @@ body.overtype .editor { caret-color: #ff9500; }
 .rv-sheet .rv-speed { height: 26px; }
 .rv-sheet .rv-speed button { padding: 0 9px; font-size: 12px; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .rv-row.playing .rv-eq i { animation: none; height: 8px; } }
+
+/* AI 도우미 모델 비교 */
+.guide-home { text-align:center; margin:6px 0 14px; line-height:1.5; font-size:12px; color:var(--text-2); word-break:keep-all; }
+.guide-home span { display:block; margin:0 8px 4px; }
+.guide-home .link-button { padding:5px; font-weight:600; }
+.model-guide .sheet-body { padding-bottom:16px; word-break:keep-all; overflow-wrap:anywhere; }
+.model-guide h2 { margin:0 0 15px; font-size:21px; letter-spacing:-.025em; }
+.guide-task { display:flex; gap:14px; align-items:center; font-weight:600; }
+.guide-task select { max-width:245px; flex:1; }
+.guide-intro { margin:12px 0 10px; color:var(--text-2); font-size:13px; line-height:1.5; }
+.guide-entry { border-top:1px solid var(--line); padding:12px 0; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px 14px; font-size:13px; line-height:1.5; }
+.guide-entry strong { font-size:14px; }
+.guide-entry small { font-size:12px; color:var(--text-2); }
+.guide-entry > button { min-height:30px; }
+.guide-sources { display:flex; flex-wrap:wrap; gap:0 10px; }
+.guide-sources .link-button, .guide-ref .link-button { font-size:12px; padding:4px 0; }
+.guide-note, .guide-ref, .guide-detail { font-size:12px; color:var(--text-2); line-height:1.6; margin:8px 0; }
+.guide-note { border-top:1px solid var(--line); padding-top:12px; }
+.guide-ref summary { color:var(--accent-text); cursor:pointer; }
+.model-row .row-sub { white-space:normal; overflow-wrap:anywhere; line-height:1.45; color:var(--text-2); }
+.model-row .row-title code { overflow-wrap:anywhere; }
+.model-row[hidden] { display:none; }
+.msg-ai .who { flex-wrap:wrap; overflow-wrap:anywhere; }
+.msg-ai .who small { font-size:inherit; color:var(--text-2); font-variant-numeric:tabular-nums; }
+@media (max-width:540px) {
+  .model-guide .sheet-body { padding:18px 16px 12px; }
+  .model-guide .guide-entry { display:block; }
+  .model-guide .guide-sources .link-button { min-height:30px; }
+}

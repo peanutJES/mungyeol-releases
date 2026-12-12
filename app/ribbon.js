@@ -620,8 +620,9 @@
   function tableCalc(kind) {
     const cell = currentCell();
     if (!cell) { MG.toast("계산할 칸(결과를 넣을 칸)에 커서를 두세요.", "warn"); return; }
-    const grid = tableGrid(cell.closest("table"));
-    const pos = cellPos(grid, cell);
+    const { grid, positions } = window.MGTableResize.gridOf(cell.closest("table"));
+    const pos = positions.get(cell);
+    if (!pos) return;
     const nums = [];
     for (let r = 0; r < pos.r; r++) { const c = grid[r]?.[pos.c]; if (c && c !== cell) { const v = Number(c.innerText.replace(/[,\s원%]/g, "")); if (c.innerText.trim() && Number.isFinite(v)) nums.push(v); } }
     if (!nums.length) for (let c = 0; c < pos.c; c++) { const x = grid[pos.r]?.[c]; if (x && x !== cell) { const v = Number(x.innerText.replace(/[,\s원%]/g, "")); if (x.innerText.trim() && Number.isFinite(v)) nums.push(v); } }
@@ -669,103 +670,170 @@
   }
 
   // ---------------------------------------------------------------- 표 도구
-  function tableGrid(table) {
-    const grid = [];
-    [...table.rows].forEach((tr, r) => {
-      grid[r] ||= [];
-      let c = 0;
-      for (const cell of tr.cells) {
-        while (grid[r][c]) c++;
-        for (let i = 0; i < (cell.rowSpan || 1); i++) for (let j = 0; j < (cell.colSpan || 1); j++) { (grid[r + i] ||= [])[c + j] = cell; }
-        c += cell.colSpan || 1;
-      }
-    });
-    return grid;
+  // 열을 더하고 뺄 때 HWPX 저장에도 쓰이는 colgroup을 같은 순서로 맞춘다.
+  // 한 칸만 쪼갤 때는 그 열 너비만 반으로 나누고 다른 열의 너비는 그대로 둔다.
+  function editColumns(table, index, op) {
+    const cols = [...table.querySelectorAll(":scope > colgroup > col, :scope > col")];
+    if (!cols.length && op !== "split") return;
+    const { tracks } = window.MGTableResize.snapshot(table);
+    if (op === "colDel") tracks.splice(index, 1);
+    else if (op === "split") tracks.splice(index, 1, tracks[index] / 2, tracks[index] / 2);
+    else tracks.splice(index, 0, tracks[op === "colRight" ? index - 1 : index]);
+    const total = tracks.reduce((a, b) => a + b, 0);
+    if (!(total > 0)) return;
+    const group = document.createElement("colgroup");
+    for (const width of tracks) {
+      const col = document.createElement("col");
+      col.style.width = `${width / total * 100}%`;
+      group.append(col);
+    }
+    for (const el of table.querySelectorAll(":scope > colgroup, :scope > col")) el.remove();
+    table.insertBefore(group, [...table.children].find(el => el.tagName !== "CAPTION") || null);
   }
-  function cellPos(grid, cell) { for (let r = 0; r < grid.length; r++) for (let c = 0; c < (grid[r] || []).length; c++) if (grid[r][c] === cell) return { r, c }; return { r: 0, c: 0 }; }
   function tableOp(op) {
-    const cell = currentCell();
-    const table = cell?.closest("table") || currentTable();
-    if (!table) { MG.toast("표 안에 커서를 두세요.", "warn"); return; }
-    const grid = cell ? tableGrid(table) : null;
-    const pos = cell ? cellPos(grid, cell) : { r: 0, c: 0 };
-    const tr = cell?.parentElement;
-    const cols = Math.max(...grid.map((r) => r.length));
+    const table = window.MGObjects?.selected?.tagName === "TABLE" ? window.MGObjects.selected : currentTable();
+    if (!table || !editor.contains(table)) { MG.toast("표 안에 커서를 두세요.", "warn"); return; }
+    if (doc.settings.readOnly || table.closest(".locked,[contenteditable=false]")) return;
+    // 구조를 바꾸기 전의 좌표로만 작업한다. 병합을 풀고 나서 다시 읽으면 옆 칸이 이미 왼쪽으로 밀려 있다.
+    const { grid, positions, rows, count: cols } = window.MGTableResize.gridOf(table);
+    const cell = currentCell(), pos = positions.get(cell);
+    if (!pos && !["tableDel", "headerRow", "merge", "valign"].includes(op)) {
+      MG.toast("편집할 칸 안에 커서를 두세요.", "warn"); return;
+    }
+    if (!rows.length && op !== "tableDel") return;
     const newCell = (tag = "td") => { const x = document.createElement(tag); x.innerHTML = "<br>"; return x; };
+    // 세로로 합쳐진 칸은 현재 줄의 DOM에 없으므로, 원래 이 줄에서 시작하는 첫 오른쪽 칸을 찾는다.
+    const rightOf = (row, col) => [...row.cells].find(c => positions.get(c)?.c >= col) || null;
+    let addedRow;
     if (op === "rowAbove" || op === "rowBelow") {
+      const at = op === "rowAbove" ? pos.r : pos.r + pos.rs;
       const row = document.createElement("tr");
-      for (let i = 0; i < cols; i++) row.append(newCell());
-      if (op === "rowAbove") tr.before(row); else tr.after(row);
-      row.classList.add("mg-flash"); setTimeout(() => row.classList.remove("mg-flash"), 900);
-      focusCell(row.cells[Math.min(pos.c, row.cells.length - 1)]);
+      addedRow = row;
+      let focus;
+      for (let c = 0; c < cols; c++) {
+        const above = grid[at - 1]?.[c], p = positions.get(above);
+        if (p && p.r + p.rs > at) {
+          if (p.c === c) above.rowSpan = p.rs + 1;
+          continue;
+        }
+        if (p && above.rowSpan !== p.rs) above.rowSpan = p.rs;
+        const x = newCell();
+        if (c === pos.c) focus = x;
+        row.append(x);
+      }
+      if (op === "rowAbove") rows[at].before(row); else rows[at - 1].after(row);
+      flash(row); focusCell(focus || row.cells[0]);
     } else if (op === "colLeft" || op === "colRight") {
-      for (const row of table.rows) {
-        const g = tableGrid(table);
-        const r = [...table.rows].indexOf(row);
-        const ref = g[r]?.[pos.c];
-        if (!ref || ref.parentElement !== row) continue;
-        const x = newCell(ref.tagName.toLowerCase());
-        if (op === "colLeft") ref.before(x); else ref.after(x);
+      const at = op === "colLeft" ? pos.c : pos.c + pos.cs;
+      editColumns(table, at, op);
+      for (const [r, row] of rows.entries()) {
+        const left = grid[r][at - 1], p = positions.get(left);
+        if (p && p.c + p.cs > at) {
+          if (p.r === r) left.colSpan = p.cs + 1;
+          continue;
+        }
+        const x = newCell(grid[r][pos.c]?.tagName);
+        row.insertBefore(x, rightOf(row, at));
         flash(x);
       }
     } else if (op === "rowDel") {
-      if (table.rows.length <= 1) { table.remove(); } else { const next = tr.nextElementSibling || tr.previousElementSibling; tr.remove(); focusCell(next?.cells[0]); }
+      if (rows.length <= 1) table.remove();
+      else {
+        const next = rows[pos.r + 1];
+        for (const ref of new Set(grid[pos.r])) {
+          const p = positions.get(ref);
+          if (!p || p.rs === 1) continue;
+          ref.rowSpan = p.rs - 1;
+          // 병합의 시작 줄을 지워도 남은 줄에는 원래 칸과 내용이 있어야 한다.
+          if (p.r === pos.r) next.insertBefore(ref, rightOf(next, p.c));
+        }
+        rows[pos.r].remove();
+        focusCell((next || rows[pos.r - 1]).cells[0]);
+      }
     } else if (op === "colDel") {
-      if (cols <= 1) { table.remove(); } else {
-        const g = tableGrid(table);
-        const kill = new Set(g.map((row) => row[pos.c]).filter(Boolean));
-        for (const k of kill) { if ((k.colSpan || 1) > 1) k.colSpan -= 1; else k.remove(); }
+      if (cols <= 1) table.remove();
+      else {
+        editColumns(table, pos.c, op);
+        for (const k of new Set(grid.map(row => row[pos.c]).filter(Boolean))) {
+          if (k.colSpan > 1) k.colSpan--; else k.remove();
+        }
+        focusCell(window.MGTableResize.gridOf(table).grid[pos.r][Math.min(pos.c, cols - 2)]);
       }
     } else if (op === "merge") {
       const cells = selectedCells(table);
       if (cells.length < 2) { MG.toast("합칠 칸을 두 개 이상 골라 주세요.", "warn"); return; }
-      const ps = cells.map((c) => cellPos(grid, c));
-      const r0 = Math.min(...ps.map((p) => p.r)), r1 = Math.max(...ps.map((p) => p.r + (cells[ps.indexOf(p)].rowSpan || 1) - 1));
-      const c0 = Math.min(...ps.map((p) => p.c)), c1 = Math.max(...ps.map((p) => p.c + (cells[ps.indexOf(p)].colSpan || 1) - 1));
+      const ps = cells.map(c => positions.get(c));
+      const r0 = Math.min(...ps.map(p => p.r)), r1 = Math.max(...ps.map(p => p.r + p.rs - 1));
+      const c0 = Math.min(...ps.map(p => p.c)), c1 = Math.max(...ps.map(p => p.c + p.cs - 1));
       const keep = grid[r0][c0];
-      const picked = new Set(cells);
+      const picked = new Set(cells), ordered = new Set();
       for (let y = r0; y <= r1; y++) {
         for (let x = c0; x <= c1; x++) {
-          if (!picked.has(grid[y]?.[x])) { MG.toast("합칠 칸을 사각형으로 골라 주세요.", "warn"); return; }
+          const ref = grid[y]?.[x];
+          if (!picked.has(ref)) { MG.toast("합칠 칸을 사각형으로 골라 주세요.", "warn"); return; }
+          ordered.add(ref);
         }
       }
-      const parts = [];
-      const seen = new Set();
-      for (let y = r0; y <= r1; y++) for (let x = c0; x <= c1; x++) { const c = grid[y]?.[x]; if (c && !seen.has(c)) { seen.add(c); if (c.innerText.trim()) parts.push(c.innerHTML); if (c !== keep) c.remove(); } }
-      keep.innerHTML = parts.join("<br>") || "<br>";
+      // innerText가 비어 있어도 그림·도형·수식·각주가 있을 수 있다. 기존 노드를 옮겨 보존한다.
+      const parts = [...ordered].filter(c => c.dataset.formula || c.innerText.trim() || c.querySelector("img,table,figure,hr,.mg-eq,.inline-note,[data-bookmark]"));
+      const hasFormula = parts.some(c => c.dataset.formula);
+      if (hasFormula) window.MGFormula.recalcAll();
+      const contents = document.createDocumentFragment();
+      for (const c of parts) {
+        if (contents.hasChildNodes()) contents.append(document.createElement("br"));
+        while (c.firstChild) contents.append(c.firstChild);
+      }
+      for (const c of ordered) if (c !== keep) c.remove();
+      keep.replaceChildren(contents.hasChildNodes() ? contents : document.createElement("br"));
       keep.colSpan = c1 - c0 + 1; keep.rowSpan = r1 - r0 + 1;
+      // 계산식은 셀 전체를 덮어쓰며, 자리가 바뀌면 위·왼쪽 등의 참조 대상도 바뀐다.
+      // 원래 자리의 단독 식도 빈 참조 칸을 흡수하면 자기 자신을 가리킬 수 있다.
+      if (hasFormula && (parts.length > 1 || parts[0] !== keep ||
+          (!keep.classList.contains("fx-err") && window.MGFormula.evalIn(keep).err === "#순환"))) {
+        delete keep.dataset.formula; delete keep.dataset.fmt;
+        keep.removeAttribute("title"); keep.classList.remove("fx-err");
+        MG.toast("셀을 합쳐도 내용이 바뀌지 않도록 계산식은 표시된 값으로 남겼어요.");
+      }
       flash(keep); focusCell(keep);
     } else if (op === "split") {
-      const cs = cell.colSpan || 1, rs = cell.rowSpan || 1;
+      const { cs, rs } = pos;
       if (cs === 1 && rs === 1) {
-        const x = newCell(cell.tagName.toLowerCase()); cell.after(x);
-        for (const row of table.rows) { if (row === tr) continue; const g = tableGrid(table); const ref = g[[...table.rows].indexOf(row)]?.[pos.c]; if (ref) ref.colSpan = (ref.colSpan || 1) + 1; }
+        editColumns(table, pos.c, op);
+        const x = newCell(cell.tagName); cell.after(x);
+        for (const ref of new Set(grid.map(row => row[pos.c]))) {
+          if (ref && ref !== cell) ref.colSpan++;
+        }
         flash(x);
       } else {
         cell.colSpan = 1; cell.rowSpan = 1;
-        for (let j = 1; j < cs; j++) cell.after(newCell(cell.tagName.toLowerCase()));
-        let rowEl = tr;
-        for (let i = 1; i < rs; i++) {
-          rowEl = rowEl.nextElementSibling; if (!rowEl) break;
-          const g = tableGrid(table); const ri = [...table.rows].indexOf(rowEl);
-          let before = null; for (let c = pos.c + cs; c < (g[ri] || []).length; c++) { const ref = g[ri][c]; if (ref && ref.parentElement === rowEl) { before = ref; break; } }
-          for (let j = 0; j < cs; j++) { const x = newCell(); before ? before.before(x) : rowEl.append(x); }
+        for (let i = 0; i < rs; i++) {
+          const row = rows[pos.r + i], before = rightOf(row, pos.c + cs);
+          for (let j = i === 0 ? 1 : 0; j < cs; j++) row.insertBefore(newCell(cell.tagName), before);
         }
         flash(cell);
       }
+      focusCell(cell);
     } else if (op === "headerRow") {
-      const first = table.rows[0];
-      const toTh = first.cells[0]?.tagName !== "TH";
-      for (const c of [...first.cells]) { const x = document.createElement(toTh ? "th" : "td"); x.innerHTML = c.innerHTML; for (const a of ["colspan", "rowspan", "style"]) if (c.getAttribute(a)) x.setAttribute(a, c.getAttribute(a)); c.replaceWith(x); }
+      const first = rows[0], toTh = first.cells[0]?.tagName !== "TH";
+      window.MGObjects?.clearCells();
+      for (const c of [...first.cells]) {
+        const x = document.createElement(toTh ? "th" : "td");
+        for (const a of c.attributes) x.setAttribute(a.name, a.value);
+        while (c.firstChild) x.append(c.firstChild);
+        c.replaceWith(x);
+        if (c === cell) focusCell(x);
+      }
       flash(first);
     } else if (op === "tableDel") {
       table.remove();
     } else if (op === "valign") {
-      const v = cell.style.verticalAlign === "middle" ? "" : "middle";
-      selectedCells(table).forEach((c) => { c.style.verticalAlign = v; });
+      const cells = selectedCells(table);
+      const v = cells[0]?.style.verticalAlign === "middle" ? "" : "middle";
+      cells.forEach((c) => { c.style.verticalAlign = v; });
     }
     MG.commit();
     refreshContext();
+    return addedRow;
   }
   function selectedCells(table) {
     const picked = window.MGObjects?.selectedCells(table);

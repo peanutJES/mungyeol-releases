@@ -9,19 +9,8 @@
   const { editor, esc, icon } = MG;
 
   // ---------------------------------------------------------------- 표 격자
-  function grid(table) {
-    const g = [];
-    [...table.rows].forEach((tr, r) => {
-      g[r] ||= [];
-      let c = 0;
-      for (const cell of tr.cells) {
-        while (g[r][c]) c++;
-        for (let i = 0; i < (cell.rowSpan || 1); i++) for (let j = 0; j < (cell.colSpan || 1); j++) (g[r + i] ||= [])[c + j] = cell;
-        c += cell.colSpan || 1;
-      }
-    });
-    return g;
-  }
+  // 셀 선택과 수식 참조가 같은 행 그룹 경계와 병합 좌표를 사용한다.
+  const grid = table => window.MGTableResize.gridOf(table).grid;
   function posOf(g, cell) { for (let r = 0; r < g.length; r++) for (let c = 0; c < (g[r] || []).length; c++) if (g[r][c] === cell) return { r, c }; return null; }
   const colName = (c) => { let s = ""; c += 1; while (c > 0) { const m = (c - 1) % 26; s = String.fromCharCode(65 + m) + s; c = Math.floor((c - 1) / 26); } return s; };
   const colIndex = (s) => [...s.toUpperCase()].reduce((n, ch) => n * 26 + (ch.charCodeAt(0) - 64), 0) - 1;

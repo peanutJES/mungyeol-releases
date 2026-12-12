@@ -24,12 +24,18 @@
   };
   function gridOf(table) {
     const grid = [], positions = new Map(), rows = [...table.rows];
+    let groupEnd = 0;
     for (let r = 0; r < rows.length; r++) {
+      // rowspan=0은 현재 행 그룹의 끝까지다. 양수도 thead·tbody·tfoot 경계를 넘지 않는다.
+      if (r === groupEnd) {
+        while (groupEnd < rows.length && rows[groupEnd].parentElement === rows[r].parentElement) groupEnd++;
+      }
+      const remaining = groupEnd - r;
       grid[r] ||= [];
       let c = 0;
       for (const cell of rows[r].cells) {
         while (grid[r][c]) c++;
-        const rs = Math.min(cell.rowSpan || rows.length - r, rows.length - r), cs = cell.colSpan || 1;
+        const rs = Math.min(cell.rowSpan || remaining, remaining), cs = cell.colSpan || 1;
         positions.set(cell, { r, c, rs, cs });
         for (let rr = r; rr < r + rs; rr++) {
           grid[rr] ||= [];
