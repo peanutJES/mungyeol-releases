@@ -1060,7 +1060,8 @@
       for (const [side, row, col, span] of [["left",r,c,rs],["right",r,c+cs,rs],["top",r,c,cs],["bottom",r+rs,c,cs]]) {
         if (matchesEdge(side, row, col, span)) {
           if (!changed) MG.record();
-          cell.style.setProperty("border-" + side, stroke);
+          // stroke는 글자(모든 선 같은 모양) 또는 칸·변마다 정하는 함수(선 색만·굵기만 바꿀 때)
+          cell.style.setProperty("border-" + side, typeof stroke === "function" ? stroke(cell, side) : stroke);
           changed = true;
         }
       }
@@ -1108,23 +1109,105 @@
       },
     });
   }
-  function cellColorMenu(anchor) {
-    const table = currentTable();
-    if (!table) return;
+  // 고른 칸 블록, 또는 통째로 고른 표의 모든 칸
+  function pickedTableCells() {
+    const obj = window.MGObjects?.selected;
+    const table = obj?.tagName === "TABLE" ? obj : (window.MGObjects?.frameTable || currentTable());
+    if (!table || !editor.contains(table)) return null;
+    const all = [...table.rows].flatMap((row) => [...row.cells]);
+    const cells = obj === table ? all : selectedCells(table);
+    return cells.length ? { table, cells, all } : null;
+  }
+  const cellPrefs = { fill: "#bfe3f7", line: "#000000", edge: "all" };
+  // 칸 한 변의 지금 선(계산된 값). 선이 없으면 style이 null
+  function cellSide(cell, side) {
+    const cs = getComputedStyle(cell), key = side[0].toUpperCase() + side.slice(1);
+    const kind = cs[`border${key}Style`], width = parseFloat(cs[`border${key}Width`]) || 0;
+    const rgb = /rgba?\(([^)]+)\)/.exec(cs[`border${key}Color`])?.[1].split(",").map(Number);
+    const color = rgb && window.MGColor ? window.MGColor.rgbHex(rgb.slice(0, 3)) : "#000000";
+    return { style: kind === "none" || kind === "hidden" || !width ? null : kind, mm: width / MG.MM, color };
+  }
+  const mmText = (value) => `${Math.max(0.1, Math.round(value * 100) / 100)}mm`;
+  // 선 색만 바꾸기(굵기·모양 그대로) / 굵기만 바꾸기(색·모양 그대로) / 선 없애기
+  function setCellLine(change) {
+    const picked = pickedTableCells();
+    if (!picked || doc.settings.readOnly) return false;
+    const { table, cells, all } = picked;
+    const edge = cells.length === 1 && cellPrefs.edge === "inside" ? "all" : cellPrefs.edge;
+    const stroke = change.none ? "none" : (cell, side) => {
+      const now = cellSide(cell, side);
+      const width = change.weight ?? (now.style ? now.mm : 0.12);
+      const color = change.color || (now.style ? now.color : cellPrefs.line);
+      return `${mmText(width)} ${now.style || "solid"} ${color}`;
+    };
+    const changed = setCellBorders(table, cells.length ? cells : all, edge, stroke);
+    if (changed) { MG.commit(); document.dispatchEvent(new CustomEvent("mg:cell-style")); }
+    else MG.toast("고른 칸에 바꿀 선이 없습니다.");
+    return changed;
+  }
+  function applyCellFill(color) {
+    const picked = pickedTableCells();
+    if (!picked || doc.settings.readOnly) return;
+    if (color) cellPrefs.fill = color;
+    MG.record();
+    window.MGAI?.normalizeTableColors?.(picked.table);
+    picked.cells.filter((cell) => editor.contains(cell)).forEach((cell) => {
+      cell.style.backgroundColor = color || "";
+      cell.removeAttribute("bgcolor");
+      if (!cell.getAttribute("style")) cell.removeAttribute("style");
+    });
+    MG.commit();
+    document.dispatchEvent(new CustomEvent("mg:cell-style"));
+  }
+  const LINE_COLORS = [["#000000", "검정색"], ["#555555", "짙은 회색"], ["#8e8e93", "회색"], ["#d2d2d7", "연한 회색"], ["#0071e3", "파란색"], ["#ff3b30", "빨간색"], ["#34c759", "초록색"], ["#ff9500", "주황색"]];
+  function cellLineMenu(anchor) {
+    const picked = pickedTableCells();
+    if (!picked) return;
     MG.rememberRange();
-    const cells = selectedCells(table);
+    const single = picked.cells.length === 1;
+    if (single && cellPrefs.edge === "inside") cellPrefs.edge = "all";
+    const edges = [["all", "모든 선"], ["outside", "바깥쪽"], ["inside", "안쪽"]];
+    const done = () => { MG.hidePopover(); MG.restoreRange(); };
+    MG.showMenu(anchor, [
+      { html: `<div class="pm-title">선 · ${picked.cells.length}칸</div><div class="cell-line-pop">
+        <div class="seg-mini grow" role="group" aria-label="선 위치">${edges.map(([key, label]) => `<button type="button" data-cl-edge="${key}" aria-pressed="${cellPrefs.edge === key}"${single && key === "inside" ? " disabled" : ""}>${label}</button>`).join("")}</div>
+        <div class="cl-label">색</div>
+        <div class="swatches pm-sw">${LINE_COLORS.map(([color, label]) => `<button type="button" class="swatch" data-cl-color="${color}" title="${label}" aria-label="${label}" style="background:${color}"></button>`).join("")}<button type="button" class="swatch rainbow" data-cl-more title="다른 색" aria-label="다른 색"></button></div>
+        <div class="cl-label">굵기</div>
+        <div class="seg-mini grow" role="group" aria-label="선 굵기">${[[0.12, "가늘게"], [0.4, "보통"], [1, "굵게"]].map(([w, label]) => `<button type="button" data-cl-weight="${w}" title="${w}mm">${label}</button>`).join("")}</div>
+      </div>` },
+      { label: "선 없음", icon: "border", run: () => { setCellLine({ none: true }); MG.restoreRange(); } },
+      { label: "자세히…", icon: "tableStyle", run: () => cellBorderDialog() },
+    ], { className: "cell-line-menu" });
+    const pop = $("popover");
+    pop.querySelectorAll("[data-cl-edge]").forEach((button) => {
+      button.onclick = () => {
+        cellPrefs.edge = button.dataset.clEdge;
+        pop.querySelectorAll("[data-cl-edge]").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+      };
+    });
+    pop.querySelectorAll("[data-cl-color]").forEach((button) => {
+      button.onclick = () => { cellPrefs.line = button.dataset.clColor; setCellLine({ color: cellPrefs.line }); done(); };
+    });
+    pop.querySelector("[data-cl-more]").onclick = (event) => {
+      event.stopPropagation();
+      window.MGColor?.open(anchor, { title: "선 색", value: cellPrefs.line, onPick: (color) => { if (!color) return; cellPrefs.line = color; setCellLine({ color }); MG.restoreRange(); } });
+    };
+    pop.querySelectorAll("[data-cl-weight]").forEach((button) => {
+      button.onclick = () => { setCellLine({ weight: Number(button.dataset.clWeight) }); done(); };
+    });
+  }
+  function cellColorMenu(anchor) {
+    const picked = pickedTableCells();
+    if (!picked) return;
+    const { table, cells } = picked;
+    MG.rememberRange();
     const current = cells[0]?.style.backgroundColor || "";
     const apply = (color) => {
       MG.record();
-      window.MGAI?.normalizeTableColors?.(table);
-      cells.filter((cell) => editor.contains(cell)).forEach((cell) => {
-        cell.style.backgroundColor = color || "";
-        cell.removeAttribute("bgcolor");
-        if (!cell.getAttribute("style")) cell.removeAttribute("style");
-      });
       MG.hidePopover();
+      applyCellFill(color);
       MG.restoreRange();
-      MG.commit();
     };
     const colors = [[null, "채우기 없음"], ["#ffffff", "흰색"], ["#f5f5f7", "연한 회색"], ["#bfe3f7", "하늘색"], ["#eaf7ea", "연한 초록색"], ["#fff6db", "연한 노란색"], ["#fdecef", "연한 분홍색"], ["#efe9fb", "연한 보라색"], ["#1d1d1f", "검정색"]];
     MG.showMenu(anchor, [
@@ -1810,5 +1893,5 @@
   renderTabs();
   render();
   applyPrefs();
-  window.MGRibbon = { selectObject: (el) => { selObj = el; refreshContext(!!el && el.tagName === "TABLE"); }, setTab, render, reflect, TABS, setView, view, prefs, styleSelection, selectImage, placeSelectionFrame, flash, tableOp, refreshContext, paletteMenu, applyTextColor: fbRun.color, get tab() { return tab; }, get ctx() { return ctx; } };
+  window.MGRibbon = { selectObject: (el) => { selObj = el; refreshContext(!!el && el.tagName === "TABLE"); }, setTab, render, reflect, TABS, setView, view, prefs, styleSelection, selectImage, placeSelectionFrame, flash, tableOp, refreshContext, paletteMenu, applyTextColor: fbRun.color, cellColorMenu, cellLineMenu, applyCellFill, setCellLine, cellPrefs, pickedTableCells, get tab() { return tab; }, get ctx() { return ctx; } };
 })();

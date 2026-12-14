@@ -463,7 +463,8 @@
             }
             const widthOk = prop === "width" && (el.classList.contains("bar") || /^(IMG|TABLE|COL|TD|TH)$/.test(el.tagName));
             const imageRatioOk = prop === "aspect-ratio" && el.tagName === "IMG" && /^\d+(?:\.\d+)?(?:e[+-]?\d+)?(?:\s*\/\s*\d+(?:\.\d+)?(?:e[+-]?\d+)?)?$/i.test(v.trim());
-            const tableSizeOk = (prop === "height" && /^(TABLE|TR)$/.test(el.tagName)) || (prop === "max-width" && el.tagName === "TABLE");
+            // 2.6.40: 칸 너비를 고정한 표(table-layout:fixed)는 다시 열어도 고정이 풀리지 않게 남긴다
+            const tableSizeOk = (prop === "height" && /^(TABLE|TR)$/.test(el.tagName)) || (prop === "max-width" && el.tagName === "TABLE") || (prop === "table-layout" && el.tagName === "TABLE" && /^(fixed|auto)$/.test(v.trim()));
             const cellStyleOk = /^(TD|TH)$/.test(el.tagName) && /^(height|padding(?:-(?:left|right|top|bottom))?|border-(?:left|right|top|bottom)(?:-(?:width|style|color))?)$/.test(prop);
             // 그림의 회전·대칭(transform)은 rotate/scaleX(-1)/scaleY(-1)만 남긴다
             const tfOk = prop === "transform" && el.tagName === "IMG" && /^(\s*(rotate\(-?\d{1,3}(\.\d+)?deg\)|scale[XY]\(-1\)))+\s*$/.test(v);
@@ -2851,7 +2852,9 @@
       const [r, c] = pick;
       const head = `<tr>${"<th><br></th>".repeat(c)}</tr>`;
       const body = `<tr>${"<td><br></td>".repeat(c)}</tr>`.repeat(Math.max(0, r - 1));
-      insertHTML(`<table><tbody>${head}${body}</tbody></table><p><br></p>`);
+      // 2.6.40: 한글 표처럼 칸 너비를 처음부터 고정한다(글을 치면 칸이 넓어지지 않고 칸 안에서 줄을 바꾼다)
+      const cols = `<colgroup>${`<col style="width:${Math.round(10000 / c) / 100}%">`.repeat(c)}</colgroup>`;
+      insertHTML(`<table style="table-layout:fixed">${cols}<tbody>${head}${body}</tbody></table><p><br></p>`);
     });
   }
   function insertChart() {
@@ -3446,6 +3449,11 @@
       <button type="button" class="mark-control" data-action="mark" data-mark-control title="형광펜" aria-label="형광펜" aria-pressed="false">${icon("highlighter")}<span class="mark-color" data-mark-swatch aria-hidden="true"></span></button>
       <button type="button" class="mark-menu" data-action="mark-menu" title="형광펜 색 고르기" aria-label="형광펜 색 고르기" aria-haspopup="dialog" aria-expanded="false">${icon("chevronDown")}</button>
       </span>
+      </span><span class="selbar-group selbar-cells" role="group" aria-label="칸 색과 선">
+      <span class="selbar-pair"><button type="button" class="mark-control" data-action="cell-fill" title="칸 색 적용" aria-label="칸 색 적용">${icon("fill")}<i class="mark-color" data-cell-fill-swatch aria-hidden="true"></i></button>
+      <button type="button" class="mark-menu" data-action="cell-fill-menu" title="칸 색 고르기" aria-label="칸 색 고르기" aria-haspopup="dialog" aria-expanded="false">${icon("chevronDown")}</button></span>
+      <span class="selbar-pair"><button type="button" class="mark-control" data-action="cell-line" title="선 색 적용" aria-label="선 색 적용">${icon("border")}<i class="mark-color" data-cell-line-swatch aria-hidden="true"></i></button>
+      <button type="button" class="mark-menu" data-action="cell-line-menu" title="선 고르기" aria-label="선 고르기" aria-haspopup="dialog" aria-expanded="false">${icon("chevronDown")}</button></span>
       </span><span class="selbar-group selbar-actions" role="group" aria-label="링크, 메모와 AI">
       <button type="button" data-action="link" title="링크">${icon("link")}</button>
       <button type="button" data-action="comment" title="메모">${icon("note")}</button>
@@ -3506,8 +3514,11 @@
     if (!selbar.hidden && selbar.contains(document.activeElement) && document.activeElement !== document.body) return;
     if (selbar.hidden && (selPointerDown || selShiftDown)) return;
     const r = activeRange();
-    if (!r || r.collapsed || sheet.open || !r.toString().trim() || window.MGObjects?.selected || document.body.classList.contains("read-picking") || document.querySelector(".read-scope:not([hidden])")) { hideSelbar(); return; }
-    const rects = [...r.getClientRects()].filter((x) => x.width || x.height);
+    // 2.6.40: 표에서 칸을 골랐으면(끌기·Shift·F5) 글자 서식과 함께 칸 색·선 단추를 띄운다
+    const cells = selbarCells();
+    selbar.classList.toggle("cells", !!cells);
+    if (!cells && (!r || r.collapsed || !r.toString().trim() || window.MGObjects?.selected) || !r || sheet.open || document.body.classList.contains("read-picking") || document.querySelector(".read-scope:not([hidden])")) { hideSelbar(); return; }
+    const rects = cells ? cellRows(cells) : [...r.getClientRects()].filter((x) => x.width || x.height);
     if (!rects.length) { hideSelbar(); return; }
     const first = scaledEditorRect(rects[0]), last = scaledEditorRect(rects[rects.length - 1]);
     const c = canvas.getBoundingClientRect();
@@ -3520,19 +3531,21 @@
     // 좁은 창(휴대폰 등)에서는 글꼴·크기 칸을 빼고, 위 도구 줄의 글꼴·크기를 쓴다
     // 2.6.30: 글꼴 칸이 넓어져(굵기 이름까지 보이게) 한 줄에 다 안 들어가면 두 줄로 접히지 않게 글꼴·크기 칸을 뺀다
     selbar.classList.remove("no-type");
-    const typeGroup = selbar.querySelector(".selbar-type"), lastGroup = selbar.lastElementChild;
+    const typeGroup = selbar.querySelector(".selbar-type"), lastGroup = selbar.querySelector(cells ? ".selbar-cells" : ".selbar-actions");
     const wrapped = !!typeGroup && !!lastGroup && Math.abs(lastGroup.offsetTop - typeGroup.offsetTop) > 4;
     selbar.classList.toggle("no-type", availableWidth < 640 || wrapped);
     if (!selbar.classList.contains("no-type")) { window.MGFontPicker?.refresh(); selbarSizeReflect(r); }
     reflectMark();
+    if (cells) reflectCellSwatches();
     for (const [cmd, act] of [["bold", "bold"], ["italic", "italic"], ["underline", "underline"], ["strikeThrough", "strike"]]) selbar.querySelector(`[data-action="${act}"]`)?.setAttribute("aria-pressed", cmd === "bold" ? boldState(r) : document.queryCommandState(cmd));
     const w = selbar.offsetWidth, h = selbar.offsetHeight;
     const mid = (Math.min(first.left, last.left) + Math.max(first.right, last.right)) / 2;
     const x = Math.max(Math.max(0, c.left) + 8, Math.min(mid - w / 2, Math.min(c.right, innerWidth) - w - 8));
-    // 고른 글과 붙지 않게 한 줄 정도 띄운다(2026-12-08)
-    let y = first.top - h - 24;
+    // 고른 글과 붙지 않게 한 줄 정도 띄운다(2026-12-08). 표 전체가 잡혀 위에 ‘표’ 이름표가 떠 있으면 그만큼 더 띄운다
+    const gap = cells && window.MGObjects?.frameTable ? 40 : 24;
+    let y = first.top - h - gap;
     const below = y < c.top + 6;
-    if (below) y = last.bottom + 24;
+    if (below) y = last.bottom + gap;
     selbar.classList.toggle("below", below);
     selbar.style.left = `${x}px`;
     const bottom = Math.min(c.bottom, window.innerHeight - 32);
@@ -3541,6 +3554,31 @@
     else selbar.classList.add("gliding");
   }
   function hideSelbar() { selbar.hidden = true; }
+  // 고른 칸 블록(통째로 고른 표면 모든 칸). 칸이 없으면 null
+  function selbarCells() {
+    const block = window.MGObjects?.cellBlock?.();
+    const list = block?.cells.filter((cell) => editor.contains(cell));
+    if (list?.length) return list;
+    const table = window.MGObjects?.selected;
+    return table?.tagName === "TABLE" && editor.contains(table) ? [...table.rows].flatMap((row) => [...row.cells]) : null;
+  }
+  // 고른 칸들을 둘러싼 맨 윗줄·맨 아랫줄 상자(막대 자리 계산용)
+  function cellRows(cells) {
+    const boxes = cells.map((cell) => cell.getBoundingClientRect()).filter((x) => x.width || x.height);
+    if (!boxes.length) return [];
+    const left = Math.min(...boxes.map((x) => x.left)), right = Math.max(...boxes.map((x) => x.right));
+    const top = Math.min(...boxes.map((x) => x.top)), bottom = Math.max(...boxes.map((x) => x.bottom));
+    return [new DOMRect(left, top, right - left, 1), new DOMRect(left, bottom - 1, right - left, 1)];
+  }
+  function reflectCellSwatches() {
+    const prefs = window.MGRibbon?.cellPrefs;
+    if (!prefs) return;
+    selbar.querySelector("[data-cell-fill-swatch]")?.style.setProperty("background", prefs.fill);
+    selbar.querySelector("[data-cell-line-swatch]")?.style.setProperty("background", prefs.line);
+  }
+  // 칸을 고르거나 풀면(끌기를 마칠 때·Shift+방향키·F5·메뉴) 막대를 다시 맞춘다
+  document.addEventListener("mg:object-font-selection", () => { clearTimeout(selbarTimer); selbarTimer = setTimeout(placeSelbar, 60); });
+  document.addEventListener("mg:cell-style", () => { if (!selbar.hidden) reflectCellSwatches(); });
 
   // ---------------------------------------------------------------- AI
   const AI_ACTIONS = [
@@ -4524,6 +4562,10 @@
     "text-color": () => window.MGRibbon?.applyTextColor(),
     "color-menu": (anchor) => window.MGRibbon?.paletteMenu(anchor, "text"),
     "mark-menu": (anchor) => window.MGRibbon?.paletteMenu(anchor, "mark"),
+    "cell-fill": () => window.MGRibbon?.applyCellFill(window.MGRibbon.cellPrefs.fill),
+    "cell-fill-menu": (anchor) => window.MGRibbon?.cellColorMenu(anchor),
+    "cell-line": () => window.MGRibbon?.setCellLine({ color: window.MGRibbon.cellPrefs.line }),
+    "cell-line-menu": (anchor) => window.MGRibbon?.cellLineMenu(anchor),
     "list-none": () => { if (document.queryCommandState("insertUnorderedList")) exec("insertUnorderedList"); else if (document.queryCommandState("insertOrderedList")) exec("insertOrderedList"); },
     "size-up": () => stepFontSize(1),
     "size-down": () => stepFontSize(-1),
@@ -4765,6 +4807,33 @@
     if (history.timer || e.data) { clearTimeout(history.timer); history.timer = setTimeout(record, 450); }
     refreshDocument();
   });
+  // 2.6.40: 칸 너비가 정해지지 않은 표(문결 옛 표·웹에서 붙인 표)는 글을 칠수록 그 칸만 넓어지고 옆 칸이 좁아졌다.
+  // 칸 안에 글을 넣거나 지우기 직전에 지금 보이는 칸 너비로 고정한다(‘너비 내용에 맞추기’ 표와 막대 차트 표는 그대로)
+  function freezeTableColumns(table) {
+    const resize = window.MGTableResize;
+    if (!resize || !table?.isConnected || !editor.contains(table) || table.classList.contains("tbl-auto") || table.classList.contains("inline-chart")) return false;
+    if (getComputedStyle(table).tableLayout === "fixed") return false;
+    const shot = resize.snapshot(table);
+    const total = shot.tracks.reduce((a, b) => a + b, 0);
+    if (!shot.count || !(total > 0)) return false;
+    let cols = [...table.querySelectorAll(":scope > colgroup > col, :scope > col")];
+    if (cols.length !== shot.count || cols.some((col) => (col.span || 1) !== 1)) {
+      for (const node of [...table.children]) if (node.tagName === "COLGROUP" || node.tagName === "COL") node.remove();
+      const group = document.createElement("colgroup");
+      for (let i = 0; i < shot.count; i++) group.append(document.createElement("col"));
+      table.insertBefore(group, [...table.children].find((node) => node.tagName !== "CAPTION") || null);
+      cols = [...group.children];
+    }
+    cols.forEach((col, i) => { col.style.width = `${Math.round(shot.tracks[i] / total * 10000) / 100}%`; });
+    table.style.tableLayout = "fixed";
+    return true;
+  }
+  editor.addEventListener("beforeinput", (e) => {
+    if (doc.settings.readOnly || /^(history|format)/.test(e.inputType || "")) return;
+    const node = activeRange()?.startContainer;
+    let table = (node?.nodeType === 1 ? node : node?.parentElement)?.closest("td,th")?.closest("table");
+    for (; table && editor.contains(table); table = table.parentElement?.closest("table")) freezeTableColumns(table);
+  }, true);
   editor.addEventListener("beforeinput", (e) => {
     paragraphBreak = null;
     if (typingFont && !proofComposing && (!pendingFont(activeRange()) || !/^(insertText|insertParagraph|insertLineBreak|insertCompositionText)$/.test(e.inputType))) typingFont = null;

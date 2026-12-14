@@ -811,8 +811,17 @@ input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.18); }
 .selbar-pair, .selbar-group { display: inline-flex; align-items: center; }
 .selbar-group { max-width: 100%; flex-wrap: wrap; justify-content: center; gap: 1px; }
 .selbar-actions { border-inline-start: 1px solid var(--line-strong); padding-inline-start: 5px; }
+/* 2.6.40: 표 칸을 골랐을 때만 칸 색·선 단추를 보이고, 글에만 쓰는 링크·메모·AI 묶음은 감춘다 */
+.selbar-cells { flex-wrap: nowrap; border-inline-start: 1px solid var(--line-strong); padding-inline-start: 5px; }
+.selbar:not(.cells) .selbar-cells, .selbar.cells .selbar-actions { display: none; }
+.selbar .selbar-cells .mark-control .ic { width: 17px; height: 17px; }
+.cell-line-pop { display: grid; gap: 7px; padding: 4px 10px 8px; width: 246px; box-sizing: border-box; }
+.cell-line-pop .swatches { flex-wrap: nowrap; justify-content: space-between; gap: 3px; }
+.cell-line-pop .cl-label { font-size: 11px; font-weight: 600; color: var(--text-3); margin-top: 2px; }
+.cell-line-pop .seg-mini button { flex: 1; font-size: 12px; }
+.cell-line-pop .seg-mini button:disabled { opacity: 0.4; }
 .selbar.two-rows { flex-direction: column; flex-wrap: nowrap; border-radius: 16px; }
-.selbar.two-rows .selbar-actions { border-inline-start: 0; border-top: 1px solid var(--line); padding-inline-start: 0; width: 100%; }
+.selbar.two-rows .selbar-actions, .selbar.two-rows .selbar-cells { border-inline-start: 0; border-top: 1px solid var(--line); padding-inline-start: 0; width: 100%; justify-content: center; }
 .selbar [data-action="strike"], .selbar [data-action="text-color"] { font-size: 16px; }
 #fb-color-bar, .selbar [data-text-swatch] { background-color: var(--mg-text-swatch, #d70015); }
 .selbar .mark-control .ic { width: 18px; height: 18px; }
