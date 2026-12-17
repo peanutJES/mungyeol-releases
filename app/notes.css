@@ -58,13 +58,15 @@ body.page-view .editor { orphans: 1; widows: 1; }
   }
   /* 쪽이 넘어갈 때 단 사이 틈은 잘려 나가므로(조각 나눔 규칙) 틈 대신 쪽마다 되풀이되는 위·아래 안쪽 여백으로 여백을 만든다 */
   .paper .editor {
-    column-count: 1; column-fill: auto; column-height: var(--text-h) !important; column-wrap: wrap !important; row-gap: 0 !important;
-    padding-top: calc(var(--m-top) + var(--m-header)) !important; padding-bottom: calc(var(--m-bottom) + var(--m-footer) - 0.3mm) !important;
+    column-count: 1; column-fill: auto; column-height: calc(var(--text-h) + var(--page-tail, 0px)) !important; column-wrap: wrap !important; row-gap: 0 !important;
+    padding-top: calc(var(--m-top) + var(--m-header)) !important; padding-bottom: max(0mm, calc(var(--m-bottom) + var(--m-footer) - 0.3mm - var(--page-tail, 0px))) !important;
     -webkit-box-decoration-break: clone; box-decoration-break: clone;
     min-height: 0 !important; orphans: 1; widows: 1;
   }
   .paper[data-border] .editor { border: 0 !important; padding-left: 0 !important; padding-right: 0 !important; }
   .paper .editor hr.manual-break { break-after: column !important; }
+  /* 쪽 끝에서 줄을 다음 쪽으로 미는 자리 띄움은 인쇄에도 남긴다(.editor .mg-temp를 숨기는 규칙보다 앞선다) */
+  .paper .editor .mg-temp.mg-fnspace { display: inline-block !important; }
   .paper::before, #page-header, #page-footer, #page-watermark, .page-guides { display: none !important; }
   .paper .page-sheets { display: block !important; }
   .ps-sheet { position: absolute; left: 0; right: 0; background: var(--page-color, #fff); box-shadow: none !important; }

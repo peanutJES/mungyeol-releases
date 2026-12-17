@@ -202,17 +202,56 @@
     }
     return fixed;
   }
+  // 2.6.41: 영문 낱말 상자(.hwp-word) 끝에 커서를 두고 치면 글이 상자 안으로 들어간다. 빈칸과 다른 낱말까지 들어가면
+  // 상자가 커져 줄을 따로 바꿨다(이어지는 글이 같은 줄로 오지 않음). 그런 상자는 풀어 앞뒤 글과 똑같이 흐르게 한다
+  function fixWordBoxes(scope, keep = []) {
+    if (!scope?.querySelectorAll) return 0;
+    const sel = getSelection();
+    // 상자를 풀면 그 안을 가리키던 범위가 상자 앞으로 몰린다 → 커서와 붙인 범위의 자리를 적어 두었다 되돌린다
+    const ranges = [...(sel.rangeCount ? [sel.getRangeAt(0)] : []), ...keep].filter(Boolean);
+    const marks = ranges.map((r) => ({ r, s: [r.startContainer, r.startOffset], e: [r.endContainer, r.endOffset] }));
+    let fixed = 0;
+    for (const box of [...scope.querySelectorAll("span.hwp-word")]) {
+      const text = box.textContent;
+      if (/^pre/.test(box.style.whiteSpace) || !/\s/.test(text) || !/\S/.test(text) || box.querySelector("img,table,figure,.mg-eq")) continue;
+      fixed++;
+      // 글자 모양(색·굵기 따위)이 붙은 상자는 낱말 상자 표시만 떼고 그대로 둔다
+      if (box.classList.length !== 1 || [...box.attributes].some((a) => a.name !== "class")) {
+        box.classList.remove("hwp-word");
+        if (!box.classList.length) box.removeAttribute("class");
+        box.style.removeProperty("--hwp-wrap");
+        continue;
+      }
+      const parent = box.parentNode, at = [...parent.childNodes].indexOf(box), grow = box.childNodes.length - 1;
+      for (const m of marks) for (const k of ["s", "e"]) {
+        if (m[k][0] === box) m[k] = [parent, at + m[k][1]];
+        else if (m[k][0] === parent && m[k][1] > at) m[k] = [parent, m[k][1] + grow];
+      }
+      box.replaceWith(...box.childNodes);
+    }
+    if (fixed) {
+      const live = (p) => p[0]?.isConnected && editor.contains(p[0]);
+      const clamp = (p) => [p[0], Math.min(p[1], p[0].nodeType === 3 ? p[0].length : p[0].childNodes.length)];
+      for (const m of marks) {
+        if (!live(m.s) || !live(m.e)) continue;
+        try { m.r.setStart(...clamp(m.s)); m.r.setEnd(...clamp(m.e)); } catch {}
+      }
+      if (sel.rangeCount && marks[0] && live(marks[0].s)) MG.selectRange(marks[0].r);
+    }
+    return fixed;
+  }
   let composing = false;
   editor.addEventListener("compositionstart", () => { composing = true; });
   editor.addEventListener("compositionend", () => {
     composing = false;
     // 한글 조합 중에는 손대지 않는다(다음 글자 조합이 바로 이어질 수 있어 한 박자 뒤에)
-    setTimeout(() => { if (!composing) fixSpaceBoxes(MG.getBlock(getSelection().anchorNode)); }, 0);
+    setTimeout(() => { if (composing) return; const block = MG.getBlock(getSelection().anchorNode); fixSpaceBoxes(block); fixWordBoxes(block); }, 0);
   });
   editor.addEventListener("input", (e) => {
     if (e.isComposing || composing) return;
     const block = MG.getBlock(getSelection().anchorNode);
     if (block?.querySelector("span.hwp-word[style]")) fixSpaceBoxes(block);
+    if (block?.querySelector("span.hwp-word")) fixWordBoxes(block);
   });
   function insertRich(clip, opts) {
     if (clip.html) MG.insertHTML(preparePaste(clip.html, { ...opts, safe: clip.safe }));
@@ -443,6 +482,7 @@
     // 그래도 상자 안에 글이 들어갔으면 밖으로 옮긴다
     const touched = MG.getBlock(range.startContainer);
     if (touched?.querySelector("span.hwp-word[style]")) fixSpaceBoxes(touched);
+    if (touched?.querySelector("span.hwp-word")) fixWordBoxes(touched, [range]);
     lastPaste = { clip, mode, range };
     const caret = range.cloneRange(); caret.collapse(false); MG.selectRange(caret);
     MG.rememberRange();
@@ -539,12 +579,23 @@
   let busyPaste = false;
 
   // ---------------- 붙이기 이벤트
-  let matchNext = false;
+  let matchNext = false, matchStamp = 0;
   document.addEventListener("keydown", (e) => {
-    if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey || e.key.toLowerCase() !== "v") return;
+    // ⌘⇧V·Ctrl+Shift+V, 맥 표준 ⌥⇧⌘V(‘서식 맞춰 붙이기’)도 받는다. ⌥를 누르면 e.key가 다른 글자가 되므로 자판 자리(code)로 본다
+    if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || (e.code !== "KeyV" && e.key.toLowerCase() !== "v")) return;
     if (!editor.contains(e.target) && e.target !== editor) return;
-    matchNext = true; // 브라우저가 곧 붙이기 이벤트를 보낸다 — 거기서 글만 받는다
-    setTimeout(() => { matchNext = false; }, 400);
+    // 맥(데스크톱 앱, 맥·아이패드 브라우저의 웹판)은 ⇧⌘V·⌥⇧⌘V에 붙이기 이벤트를 보내지 않는다.
+    // 데스크톱 메뉴도 이 단축키를 가로채지 않는다(registerAccelerator: false) → 누른 그 자리에서 바로 읽어 붙인다
+    // (웹은 사용자 동작이 살아 있을 때 읽어야 클립보드를 내준다)
+    const host = window.mungyeol?.platform;
+    if (e.metaKey && !e.ctrlKey && (host === "mac" || host === "web" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent))) {
+      e.preventDefault();
+      pasteFromClipboard("match");
+      return;
+    }
+    matchNext = true; // 윈도우·안드로이드는 브라우저가 곧 붙이기 이벤트를 보낸다 — 거기서 글만 받는다
+    const stamp = ++matchStamp;
+    setTimeout(() => { if (stamp === matchStamp) matchNext = false; }, 400);
   }, true);
   editor.addEventListener("paste", (e) => {
     if (e.defaultPrevented) return;
@@ -566,6 +617,7 @@
     try { doPaste(clip, mode); } finally { busyPaste = false; }
   }, true);
   async function pasteFromClipboard(mode) {
+    matchNext = false; matchStamp++;
     const range = MG.restoreRange();
     const turn = MG.doc.turn;
     const { startContainer, startOffset, endContainer, endOffset } = range;
@@ -588,7 +640,9 @@
     try {
       const clip = { html: "", text: "" };
       if (mode === "match") {
-        clip.text = await navigator.clipboard.readText();
+        // 데스크톱은 앱이 직접 읽는다(브라우저 클립보드 권한이 막혀 ‘Ctrl+V를 눌러 주세요’만 뜨던 일)
+        const hostRead = window.mungyeol?.clipboard?.readText;
+        clip.text = hostRead ? String(await hostRead() ?? "") : await navigator.clipboard.readText();
         if (cellAt(startContainer) && /[\n\t]/.test(clip.text) && navigator.clipboard.read) {
           try {
             const [item] = await navigator.clipboard.read();
@@ -612,7 +666,7 @@
       MG.selectRange(range);
       busyPaste = true;
       try { doPaste(clip, mode); } finally { busyPaste = false; }
-    } catch { MG.toast("붙이기는 Ctrl+V를 눌러 주세요.", "warn"); }
+    } catch { MG.toast(`붙이기는 ${window.mungyeol?.platform === "mac" || /Mac/.test(navigator.platform || "") ? "⌘V" : "Ctrl+V"}를 눌러 주세요.`, "warn"); }
   }
   const pasteMatch = (text) => {
     if (text === undefined) return pasteFromClipboard("match");
@@ -1099,5 +1153,5 @@
     ]);
   });
 
-  window.MGContext = { open: openAt, close, pasteMatch, pasteFromClipboard, lookup, preparePaste, fixSpaceBoxes };
+  window.MGContext = { open: openAt, close, pasteMatch, pasteFromClipboard, lookup, preparePaste, fixSpaceBoxes, fixWordBoxes };
 })();

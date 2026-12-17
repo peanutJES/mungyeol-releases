@@ -119,6 +119,50 @@
     const list = root.querySelectorAll ? root.querySelectorAll("span.hwp-cond") : [];
     for (const el of list) fitOne(el);
     for (const el of root.querySelectorAll?.(".hwp-word,.hwp-cond") || []) fitDecoration(el);
+    fitLongWords(root);
+    fitObjectLines(root);
+  }
+  // 2.6.41: 한글은 ‘글자처럼 취급’한 표가 든 줄에도 문단 줄 간격(170%면 글자 크기의 70%)을 표 아래에 더한다.
+  // 문결은 표를 덩어리로 놓아 그 몫이 빠져, 표 하나마다 뒤 글이 2~3mm씩 위로 당겨졌다. 한글 문서에서 온 표 줄(비율 줄 간격)에만 더한다
+  function fitObjectLines(root) {
+    const scope = root === editor || !root?.closest ? editor : root.closest(".editor > *") || root;
+    if (!scope?.querySelectorAll) return;
+    const set = (el, name, value) => { if (el.style.getPropertyValue(name) !== value) { if (value) el.style.setProperty(name, value); else el.style.removeProperty(name); } };
+    const blocks = new Set(scope === editor ? editor.querySelectorAll(":scope > div") : scope.parentElement === editor ? [scope] : []);
+    for (const img of scope.querySelectorAll("p > img")) blocks.add(img.parentElement);
+    for (const el of scope.querySelectorAll('[style*="--hwp-obj-gap"], [style*="--hwp-img-top"]')) blocks.add(el);
+    if (scope.matches?.("p, div")) blocks.add(scope);
+    for (const el of blocks) {
+      const parent = el.parentElement;
+      if (!parent) continue;
+      const onlyObjects = ![...el.childNodes].some(n => n.nodeType === 3 ? n.data.trim() : n.nodeType === 1 && !/^(IMG|TABLE|BR)$/.test(n.tagName));
+      const table = el.tagName === "DIV" && parent === editor && el.lastElementChild?.tagName === "TABLE" && onlyObjects;
+      // 그림만 든 줄: 한글은 그 줄 높이를 그림 높이로 잡는다(글자 아래 몫을 더하지 않는다)
+      const image = el.tagName === "P" && onlyObjects && !!el.querySelector(":scope > img") && (parent === editor || /^(TD|TH)$/.test(parent.tagName));
+      set(el, "--hwp-img-top", image ? "1" : "");
+      const ratio = /^\d+(\.\d+)?$/.test(el.style.lineHeight) ? Number(el.style.lineHeight) : 0;
+      // 칸의 마지막 줄 아래 줄 간격은 칸 높이에 넣지 않는다(한글과 같이)
+      const lastInCell = /^(TD|TH)$/.test(parent.tagName) && !el.nextElementSibling;
+      set(el, "--hwp-obj-gap", (table || image) && ratio > 1 && !lastInCell ? `${((ratio - 1) * parseFloat(getComputedStyle(el).fontSize)).toFixed(2)}px` : "");
+    }
+  }
+
+  // 2.6.41: 낱말 상자는 줄을 바꾸지 않는다(nowrap). 여러 단·글상자처럼 좁은 곳에서 한 줄보다 긴 낱말만 줄을 바꾸게 한다
+  function fitLongWords(root) {
+    const boxes = [...(root.querySelectorAll?.("span.hwp-word") || [])].filter(el => !/^pre/.test(el.style.whiteSpace) && !el.closest("td,th,.text-box"));
+    // 화면 배율(zoom)이 걸려 있으면 getBoundingClientRect는 배율을 탄 값이고 clientWidth는 아니다 → 같은 단위로 맞춘다
+    const widths = boxes.map(el => {
+      const block = el.closest("p,li,h1,h2,h3,h4,h5,h6,blockquote,div");
+      if (!block) return [0, Infinity];
+      const z = block.offsetWidth ? block.getBoundingClientRect().width / block.offsetWidth : 1;
+      return [el.getBoundingClientRect().width / (z || 1), block.clientWidth];
+    });
+    boxes.forEach((el, i) => {
+      const [w, room] = widths[i];
+      const long = w > room + 0.5 || (el.style.getPropertyValue("--hwp-wrap") && w >= room - 1);
+      if (long && !el.style.getPropertyValue("--hwp-wrap")) el.style.setProperty("--hwp-wrap", "normal");
+      else if (!long && el.style.getPropertyValue("--hwp-wrap")) el.style.removeProperty("--hwp-wrap");
+    });
   }
   function clearDecorations(root = editor) {
     for (const el of root.querySelectorAll('[style*="--hwp-decoration"]')) {
@@ -212,8 +256,13 @@
       const el = (n?.nodeType === 1 ? n : n?.parentElement)?.closest?.("span.hwp-cond");
       if (el) fitOne(el);
       else if (editor.querySelector("span.hwp-cond:not([style*='--hr'])")) fit();
+      // 그림·표가 든 줄에 글을 쓰거나 지우면 그 줄의 표·그림 줄 간격을 다시 잡는다
+      const top = (n?.nodeType === 1 ? n : n?.parentElement)?.closest?.(".editor > *");
+      if (top && (top.matches('[style*="--hwp-obj-gap"], [style*="--hwp-img-top"]') || top.querySelector('img, table, [style*="--hwp-obj-gap"], [style*="--hwp-img-top"]'))) fitObjectLines(top);
     }, 120);
   });
+  let objTimer = 0;
+  const objLater = () => { clearTimeout(objTimer); objTimer = setTimeout(() => fitObjectLines(editor), 60); };
   // 되돌리기·붙여넣기로 새로 들어온 장평 낱말
   new MutationObserver((records) => {
     for (const rec of records) {
@@ -226,6 +275,12 @@
         const oldStyle = document.createElement("span").style;
         oldStyle.cssText = rec.oldValue || "";
         if (fontDeclarations(rec.oldValue) !== fontDeclarations(rec.target.getAttribute("style")) || oldStyle.textDecoration !== rec.target.style.textDecoration || oldStyle.textDecorationLine !== rec.target.style.textDecorationLine) { later(); return; }
+      }
+      // 그림·표가 들고 나거나 문단 줄 간격이 바뀌면 표·그림 줄 간격을 다시 잡는다
+      if (rec.type === "childList" && [...rec.addedNodes, ...rec.removedNodes].some((n) => n.nodeType === 1 && (n.matches("img, table") || n.querySelector?.("img, table")))) objLater();
+      if (rec.type === "attributes" && rec.attributeName === "style" && /^(P|DIV)$/.test(rec.target.tagName)) {
+        const was = document.createElement("span").style; was.cssText = rec.oldValue || "";
+        if (was.lineHeight !== rec.target.style.lineHeight) objLater();
       }
       const candidates = inkBoundary + ',span.hwp-cond,.hwp-word';
       for (const n of rec.addedNodes) if (n.nodeType === 1 && (n.matches(candidates) || n.querySelector(candidates))) { later(); return; }

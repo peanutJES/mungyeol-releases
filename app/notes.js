@@ -221,7 +221,29 @@
     const pitch = textH + rowGap;
     const spread = MG.spreadActive(), pitchX = spread ? MG.spreadPitchX() : 0;
     const pages = spread ? MG.spreadPageCount() : Math.max(1, Math.round((er.height / px + rowGap) / pitch));
-    return { s, m, h, textH, pitch, z, px, top: er.top, left: er.left, right: er.right, pages, spread, pitchX };
+    const tail = parseFloat(paper.style.getPropertyValue("--page-tail")) || 0;
+    return { s, m, h, textH, pitch, z, px, top: er.top, left: er.left, right: er.right, pages, spread, pitchX, tail };
+  }
+  // 2.6.41: 한글은 쪽 끝 줄을 글자 높이까지만 재서 남긴다(줄 아래 간격은 쪽 아래 여백으로 넘쳐도 된다).
+  // 브라우저는 줄 상자 전체가 들어가야 남기므로 단을 늘릴 몫: 문단 줄 간격 중 가장 큰 것(글자 높이를 넘지 않게)
+  function pageTail() {
+    let tail = 0;
+    for (const b of editor.children) {
+      if (!b.matches("p,h1,h2,h3,h4,h5,h6,ul,ol,blockquote")) continue;
+      const cs = getComputedStyle(b);
+      const fs = parseFloat(cs.fontSize), lh = parseFloat(cs.lineHeight);
+      if (fs > 0 && lh > fs) tail = Math.max(tail, Math.min(lh - fs, fs));
+    }
+    return Math.round(tail * 100) / 100;
+  }
+  // 한글이 재는 줄 아래 끝: 줄 상자 위(글 조각 상자에서 반쪽 줄 간격을 뺀 자리) + 글자 크기
+  let lineMetrics = new Map();
+  function textBottom(el, r, g) {
+    let m = lineMetrics.get(el);
+    if (!m) { const cs = getComputedStyle(el); m = [parseFloat(cs.fontSize), parseFloat(cs.lineHeight)]; lineMetrics.set(el, m); }
+    const [fs, lh] = m;
+    if (!(fs > 0) || !(lh > 0)) return r.bottom;
+    return r.top - (lh * g.z - r.height) / 2 + fs * g.z;
   }
   const rowFor = (i, g) => g.spread ? MG.pageSlot(i).row : i;
   // Chromium discards the top margin of a paragraph at a column boundary.
@@ -262,23 +284,69 @@
   };
 
   // 이 쪽에서 limitY(화면 y)를 넘는 첫 줄(글 조각이나 그림)
-  function firstOver(pTop, pBot, limitY, page, g) {
+  function firstOver(pTop, pBot, limitY, page, g, from = 0) {
     const range = document.createRange();
-    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+    const kids = editor.children;
+    for (let k = Math.max(0, from); k < kids.length; k++) {
+      const hit = overIn(kids[k], range, pTop, pBot, limitY, page, g);
+      if (hit !== undefined) return hit;
+    }
+    return null;
+  }
+  // 한 덩어리(본문 맨 위 자식) 안에서 찾는다. 다음 쪽에 이르렀으면 null, 못 찾았으면 undefined
+  function overIn(root, range, pTop, pBot, limitY, page, g) {
+    if (root.classList?.contains("mg-temp")) return undefined;
+    // 단은 쪽 글 영역보다 줄 간격(tail)만큼 길다. 그 몫에 통째로 들어간 줄도 이 쪽 것이다
+    const colEnd = pBot + (g.tail || 0) * g.z;
+    if (root.matches?.("img, figure, .mg-shape, hr")) {
+      for (const r of screenRects(root)) {
+        if (!r.height) continue;
+        if (g.spread) { const idx = pageOf(r, g); if (idx > page) return null; if (idx < page) continue; }
+        if (r.top >= colEnd - 0.5) return null;
+        if (r.top < pTop - 0.5 || r.bottom <= limitY + 0.5) continue;
+        return { node: root, rect: r };
+      }
+      return undefined;
+    }
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
       acceptNode(n) {
         if (n.nodeType === 1) {
-          if (n.classList.contains("mg-temp")) return NodeFilter.FILTER_REJECT;
-          if (n.matches("img, figure, .mg-shape, hr, sup.inline-note")) return NodeFilter.FILTER_ACCEPT;
+          // 각주 자리(위첨자)는 그 줄의 글로 잰다
+          if (n.classList.contains("mg-temp") || n.matches("sup.inline-note")) return NodeFilter.FILTER_REJECT;
+          if (n.matches("img, figure, .mg-shape, hr")) return NodeFilter.FILTER_ACCEPT;
           const r = MG.documentRect(n);
           if (r.bottom < pTop - 1) return NodeFilter.FILTER_REJECT; // 앞쪽에 다 있는 덩어리는 건너뛴다
+          // 쪽에서 나뉘지 않은 표 줄은 칸 테두리·안쪽 여백까지 쪽 안에 들어야 한다
+          if (n.matches("tr") && screenRects(n).filter((x) => x.height).length === 1) return NodeFilter.FILTER_ACCEPT;
           return NodeFilter.FILTER_SKIP;
         }
         return n.data.length ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
       },
     });
+    if (MG.documentRect(root).bottom < pTop - 1) return undefined;
+    // 이 쪽에 놓인 조각이 모두 한계 위에서 끝나면 글 조각까지 볼 것 없다(긴 문서에서 쪽마다 글 전체를 재지 않게)
+    if (!g.spread) {
+      const frags = screenRects(root).filter((r) => r.height);
+      const here = frags.filter((r) => r.top < colEnd - 0.5 && r.bottom > pTop - 0.5);
+      if (frags.length && here.every((r) => r.bottom <= limitY + 0.5)) return frags.some((r) => r.top >= colEnd - 0.5) ? null : undefined;
+    }
+    // 빈 문단(<br>만 있음)도 한 줄이다: 줄 위 + 글자 크기가 쪽 끝을 넘으면 다음 쪽으로(한글과 같이)
+    if (root.matches?.("p,h1,h2,h3,h4,h5,h6,blockquote") && !root.textContent && !root.querySelector("img,figure,table,hr,.mg-shape,svg,canvas,iframe,video")) {
+      const r = screenRects(root).find((x) => x.height);
+      if (!r) return undefined;
+      if (g.spread) { const idx = pageOf(r, g); if (idx > page) return null; if (idx < page) return undefined; }
+      if (r.top >= colEnd - 0.5) return null;
+      const cs = getComputedStyle(root);
+      const top = r.top + ((parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.borderTopWidth) || 0)) * g.z;
+      const fs = (parseFloat(cs.fontSize) || 0) * g.z;
+      if (top < pTop - 0.5 || top + fs <= limitY + 0.5) return undefined;
+      return { node: root, rect: { top, bottom: top + fs, left: r.left, right: r.right, width: r.width, height: fs } };
+    }
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       let rects;
       if (n.nodeType === 3) { range.selectNodeContents(n); rects = screenRects(range); } else rects = screenRects(n);
+      const textLike = n.nodeType === 3;
+      const holder = n.nodeType === 3 ? n.parentElement : n;
       for (const r of rects) {
         if (!r.height) continue;
         if (g.spread) {
@@ -286,12 +354,12 @@
           if (idx > page) return null;
           if (idx < page) continue;
         }
-        if (r.top >= pBot - 0.5) return null; // 다음 쪽에 이르렀다 → 이 쪽은 넘치는 줄이 없다
-        if (r.top < pTop - 0.5 || r.bottom <= limitY + 0.5) continue;
+        if (r.top >= colEnd - 0.5) return null; // 다음 쪽에 이르렀다 → 이 쪽은 넘치는 줄이 없다
+        if (r.top < pTop - 0.5 || (textLike ? textBottom(holder, r, g) : r.bottom) <= limitY + 0.5) continue;
         return { node: n, rect: r };
       }
     }
-    return null;
+    return undefined;
   }
   const BLOCK = "li, p, h1, h2, h3, h4, h5, h6, pre, td, th, blockquote, figure, .text-box, div";
   function blockOf(node) {
@@ -306,13 +374,37 @@
     for (const x of screenRects(r)) if (x.height) return x.top;
     return MG.documentRect(b).top;
   }
+  // 접힌 본문 커서 바로 앞이 쪽 넘김 자리 띄움인가
+  function spaceBeforeCaret() {
+    const sel = getSelection();
+    if (!sel.rangeCount || !sel.isCollapsed || !editor.contains(sel.anchorNode)) return null;
+    const n = sel.anchorNode, o = sel.anchorOffset;
+    const prev = n.nodeType === 3 ? (o === 0 ? n.previousSibling : null) : n.childNodes[o - 1];
+    return prev?.nodeType === 1 && prev.classList.contains("mg-fnspace") ? prev : null;
+  }
+  function caretAfterCut() { return !!spaceBeforeCaret(); }
+  function keepCaretAfterCut() {
+    const sel = getSelection();
+    if (!sel.rangeCount || !sel.isCollapsed || !editor.contains(sel.anchorNode) || spaceBeforeCaret()) return;
+    const n = sel.anchorNode, o = sel.anchorOffset;
+    const next = n.nodeType === 3 ? (o === n.length ? n.nextSibling : null) : n.childNodes[o];
+    if (!(next?.nodeType === 1 && next.classList.contains("mg-fnspace"))) return;
+    const r = document.createRange();
+    if (next.nextSibling?.nodeType === 3) r.setStart(next.nextSibling, 0); else r.setStartAfter(next);
+    r.collapse(true);
+    sel.removeAllRanges(); sel.addRange(r);
+  }
   // 그 줄부터 다음 쪽으로
   function cut(found, pBot, g) {
     const { node, rect } = found;
     const b = blockOf(node);
+    if (node.nodeType === 1 && node.matches("tr")) { node.classList.add("mg-fnbreak"); return true; }
+    if (node.nodeType === 1 && node === b) { b.classList.add("mg-fnbreak"); return true; } // 빈 문단 통째로
     const cell = (node.nodeType === 3 ? node.parentElement : node).closest("td, th");
-    if (cell && editor.contains(cell)) { cell.closest("tr").classList.add("mg-fnbreak"); return true; }
-    if (b && (b.matches("figure") || Math.abs(firstLineTop(b) - rect.top) < 1.5)) {
+    // 이미 두 쪽에 걸쳐 나뉜 표 줄(긴 칸)은 통째로 넘기면 앞 쪽이 크게 빈다 → 칸 안의 그 줄만 넘긴다
+    const splitRow = !!cell && editor.contains(cell) && screenRects(cell.closest("tr")).filter((x) => x.height).length > 1;
+    if (cell && editor.contains(cell) && !splitRow) { cell.closest("tr").classList.add("mg-fnbreak"); return true; }
+    if (!splitRow && b && (b.matches("figure") || Math.abs(firstLineTop(b) - rect.top) < 1.5)) {
       b.classList.add("mg-fnbreak");
       return true;
     }
@@ -353,12 +445,12 @@
         if (!onLine(pos)) pos = null;
       }
     }
-    if (!pos) { if (b) { b.classList.add("mg-fnbreak"); return true; } return false; }
+    if (!pos) { if (b && !splitRow) { b.classList.add("mg-fnbreak"); return true; } return false; }
     const sp = document.createElement("span");
     sp.className = "mg-temp mg-fnspace";
     sp.contentEditable = "false";
     sp.setAttribute("aria-hidden", "true");
-    sp.style.height = `${Math.max(1, (pBot - rect.top) / g.z - 1.5).toFixed(2)}px`;
+    sp.style.height = `${Math.max(1, (pBot - rect.top) / g.z + (g.tail || 0) - 1.5).toFixed(2)}px`;
     pos.collapse(true);
     pos.insertNode(sp);
     return true;
@@ -390,6 +482,9 @@
     if (st.composing) { schedule(400); return; }
     st.running = true;
     const keep = saveFocus();
+    // 본문 커서가 쪽 넘김 자리 띄움 바로 뒤(다음 쪽 줄 첫머리)에 있으면, 다시 자른 뒤에도 그 뒤에 둔다
+    // (자리 띄움을 지웠다 같은 자리에 다시 넣으면 커서가 앞 쪽 줄 끝으로 붙는다)
+    const afterCut = caretAfterCut();
     try {
       renumber();
       st.items.clear();
@@ -401,19 +496,31 @@
       layer.innerHTML = "";
       while (pageSpacing.sheet.cssRules.length) pageSpacing.sheet.deleteRule(0);
       // 이어 보기·여러 단 문서는 각주를 쪽 아래에 두지 않는다(본문의 ‘1)’을 누르면 창에서 고친다)
+      lineMetrics = new Map();
+      // 줄 아래 간격이 쪽 아래 여백(꼬리말 포함)을 넘어 종이 밖으로 나가지 않게 여백 안에서 자른다
+      const m = MG.doc.settings.margins || {};
+      const room = Math.max(0, ((Number(m.bottom) || 0) + (Number(m.footer) || 0) - 0.5) * MMPX);
+      const tail = pageView && MG.doc.settings.columns <= 1 ? Math.min(pageTail(), Math.round(room * 100) / 100) : 0;
+      if (paper.style.getPropertyValue("--page-tail") !== `${tail}px`) paper.style.setProperty("--page-tail", `${tail}px`);
       if (!pageView || MG.doc.settings.columns > 1) return;
       let g = geom();
       const candidates = paragraphSpacing();
-      if (!allFoot.length) { keepPageSpacing(candidates, g); return; }
-      let first = 0;
+      // 각주가 없어도 쪽마다 끝 줄을 한글 잣대로 본다(넘치는 줄만 다음 쪽으로)
+      let first = 0, scan = 0;
+      const kids = editor.children;
       for (let i = 0; i < 400; i++) {
         g = geom();
         if (i >= g.pages) break;
         const nextCandidate = keepPageSpacing(candidates, g, first, i);
         const pTop = g.top + rowFor(i, g) * g.pitch * g.px, pBot = pTop + g.textH * g.px;
         const onPage = (n) => { const r = MG.documentRect(n); const y = r.top + r.height / 2; return y >= pTop - 1 && y < pBot + 1 && (!g.spread || pageOf(r, g) === i); };
-        const set = allFoot.filter(onPage);
-        if (!set.length) { first = nextCandidate; continue; }
+        while (scan < kids.length && MG.documentRect(kids[scan]).bottom < pTop - 1) scan++;
+        const set = allFoot.length ? allFoot.filter(onPage) : [];
+        if (!set.length) {
+          const over = firstOver(pTop, pBot, pBot, i, g, scan);
+          if (over) cut(over, pBot, g); else first = nextCandidate;
+          continue;
+        }
         // 앞에서부터 하나씩: 각주를 더 얹어도 그 각주 자리(줄)가 남은 글 영역 안에 들면 이 쪽에 둔다.
         // 들지 못하는 첫 각주는 그 줄째 다음 쪽으로 넘긴다(각주와 그 자리는 늘 같은 쪽)
         let el = null, limitY = pBot, took = 0;
@@ -427,12 +534,13 @@
         if (took < set.length) limitY = Math.min(limitY, lineTop(set[took]) - 0.5);
         // 받아들인 덩어리의 각주만 본문 자리와 잇는다(시험 삼아 그렸다 지운 덩어리는 잇지 않는다)
         el?.querySelectorAll(".fn-item").forEach((it) => { const n = allFoot[Number(it.dataset.i)]; it._marker = n; st.items.set(n, it); });
-        const over = firstOver(pTop, pBot, limitY, i, g);
+        const over = firstOver(pTop, pBot, limitY, i, g, scan);
         if (over) cut(over, pBot, g);
         else first = nextCandidate;
       }
     } finally {
       drawFallback();
+      if (afterCut) keepCaretAfterCut();
       mo.takeRecords();
       st.running = false;
       restoreFocus(keep);
@@ -706,7 +814,7 @@
     if (!t || e.isComposing) return;
     const n = t.closest(".fn-item")?._marker;
     if ((e.key === "Backspace" || e.key === "Delete") && protectNoteLabel(e, t, n)) return;
-    const mod = e.ctrlKey || (MG.host.platform === "mac" && e.metaKey);
+    const mod = e.ctrlKey || MG.primaryModifier(e); // 맥 앱·맥 브라우저 웹판은 ⌘
     if (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey && (mod || e.altKey))) { e.preventDefault(); e.stopPropagation(); finishTyping(); backToMarker(n); return; }
     // 본문 단축키(되돌리기·굵게…)가 각주 글에 끼어들지 않게 한다(저장·인쇄는 그대로)
     const cmd = e.key.toLowerCase();
@@ -891,7 +999,7 @@
   }, true);
   document.addEventListener("keydown", e => {
     if (!bodyEvent(e) || e.defaultPrevented || approvedMutation || e.isComposing) return;
-    const mod = e.ctrlKey || (MG.host.platform === "mac" && e.metaKey);
+    const mod = e.ctrlKey || MG.primaryModifier(e); // 맥 앱·맥 브라우저 웹판은 ⌘
     let range = bodyRange(), run;
     if (!range) return;
     if (e.key === "Backspace" || e.key === "Delete") {
@@ -986,7 +1094,8 @@
       if (t?.closest?.(".mg-temp")) continue;
       const mine = [...m.addedNodes, ...m.removedNodes].every((x) => x.nodeType === 1 && x.classList?.contains("mg-temp"));
       if (m.type === "childList" && mine && (m.addedNodes.length || m.removedNodes.length)) continue;
-      if (editor.querySelector(NOTE) || editor.querySelector(".mg-fnspace, .mg-fnbreak, .mg-endnotes") || layer.firstChild) schedule(260);
+      // 쪽 보기는 각주가 없어도 쪽 끝 줄을 한글 잣대로 다시 본다(2.6.41)
+      if (document.body.classList.contains("page-view") || editor.querySelector(NOTE) || editor.querySelector(".mg-fnspace, .mg-fnbreak, .mg-endnotes") || layer.firstChild) schedule(260);
       return;
     }
   });
@@ -994,7 +1103,7 @@
   document.addEventListener("mg:page", () => schedule(60));
   document.addEventListener("mg:spread", () => schedule(60));
   document.addEventListener("mg:ready", () => schedule(120));
-  new ResizeObserver(() => { if (!st.running && (editor.querySelector(NOTE) || layer.firstChild)) schedule(200); }).observe(editor);
+  new ResizeObserver(() => { if (!st.running && (document.body.classList.contains("page-view") || editor.querySelector(NOTE) || layer.firstChild)) schedule(200); }).observe(editor);
   const viewState = () => [document.body.classList.contains("page-view"), document.body.classList.contains("page-spread")].join(":");
   let lastView = viewState();
   new MutationObserver(() => { const v = viewState(); if (v !== lastView) { lastView = v; schedule(60); } }).observe(document.body, { attributes: true, attributeFilter: ["class"] });

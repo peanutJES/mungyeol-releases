@@ -3,11 +3,14 @@
 (() => {
   const host = window.mungyeol;
   const isMac = host.platform === "mac";
+  // 2.6.41: 웹판을 맥·아이패드 브라우저에서 열어도 단축키는 ⌘로 받는다(전에는 ⌘ 조합을 모두 끊어 ⌘⇧V·⌘B 따위가 듣지 않았다).
+  // 개발·시험용 미리 보기(dev-shim, preview)는 윈도우처럼 Ctrl로 둔다
+  const appleKeys = isMac || host.platform === "web" && !host.preview && /Mac|iPhone|iPad/i.test(navigator.userAgentData?.platform || navigator.platform || "");
   // 맥은 ⌘만 앱 단축키로 받는다. ⌃(Control)는 맥의 글 편집 키(⌃A 줄 처음, ⌃E 줄 끝, ⌃K 줄 끝까지 지우기…)로 남겨 둔다.
-  const primaryModifier = event => isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey;
+  const primaryModifier = event => appleKeys ? event.metaKey && !event.ctrlKey : event.ctrlKey;
   // 맥에서는 Ctrl·Alt·Shift 표기를 ⌘·⌥·⇧ 기호로(맥 순서 ⌃⌥⇧⌘). 트랙패드 핀치·⌃+휠 확대는 Control 그대로다.
   const MAC_MOD = { Ctrl: "⌘", Alt: "⌥", Shift: "⇧" }, MAC_ORDER = "⌃⌥⇧⌘";
-  const shortcutLabel = label => !isMac ? label : String(label)
+  const shortcutLabel = label => !appleKeys ? label : String(label)
     .replace(/Ctrl\+휠/g, "⌃+휠")
     .replace(/Ctrl\+Y\b/g, "⇧⌘Z")
     .replace(/\b((?:(?:Ctrl|Alt|Shift)\+)+)(?=[^\s+])/g, (m) => m.split("+").filter(Boolean).map((k) => MAC_MOD[k]).sort((a, b) => MAC_ORDER.indexOf(a) - MAC_ORDER.indexOf(b)).join(""))
@@ -23,7 +26,7 @@
     updateLayoutClass();
     wideAndroid.addEventListener("change", updateLayoutClass);
   }
-  if (isMac) {
+  if (appleKeys) {
     for (const button of document.querySelectorAll('button[title*="Ctrl+"]')) button.title = shortcutLabel(button.title);
     for (const hint of document.querySelectorAll(".row-key")) hint.textContent = shortcutLabel(hint.textContent);
   }
@@ -614,7 +617,10 @@
   const TRANSIENT_ONE = /^mg-(table-active|selected|cell-sel|cells|doomed|removing|fnbreak|flash)$/;
   function clearFontMeasurements(root) {
     root.querySelectorAll("[data-hwp-ink]").forEach(node => node.removeAttribute("data-hwp-ink"));
-    root.querySelectorAll('[style*="--hwp-font-space"], [style*="--hwp-space"], [style*="--hwp-decoration"]').forEach(node => {
+    root.querySelectorAll('[style*="--hwp-font-space"], [style*="--hwp-space"], [style*="--hwp-decoration"], [style*="--hwp-wrap"], [style*="--hwp-obj-gap"], [style*="--hwp-img-top"]').forEach(node => {
+      node.style.removeProperty("--hwp-wrap");
+      node.style.removeProperty("--hwp-obj-gap");
+      node.style.removeProperty("--hwp-img-top");
       node.style.removeProperty("--hwp-space");
       node.style.removeProperty("--hwp-space-after");
       node.style.removeProperty("--hwp-decoration");
@@ -626,7 +632,7 @@
   function snapHTML() {
     let src = editor.innerHTML;
     // AI 초안과 화면용 임시 개체(각주 자리 띄움·미주 목록, notes.js의 .mg-temp)는 되돌리기 단계에 넣지 않는다
-    if (editor.querySelector('.mg-ai-draft, .mg-ai-imgwait, .mg-temp, [data-hwp-ink], [style*="--hwp-font-space"], [style*="--hwp-space"], [style*="--hwp-decoration"]')) { const c = editor.cloneNode(true); c.querySelectorAll(".mg-ai-draft, .mg-ai-imgwait, .mg-temp").forEach((n) => n.remove()); clearFontMeasurements(c); c.normalize(); src = c.innerHTML; }
+    if (editor.querySelector('.mg-ai-draft, .mg-ai-imgwait, .mg-temp, [data-hwp-ink], [style*="--hwp-font-space"], [style*="--hwp-space"], [style*="--hwp-decoration"], [style*="--hwp-wrap"], [style*="--hwp-obj-gap"], [style*="--hwp-img-top"]')) { const c = editor.cloneNode(true); c.querySelectorAll(".mg-ai-draft, .mg-ai-imgwait, .mg-temp").forEach((n) => n.remove()); clearFontMeasurements(c); c.normalize(); src = c.innerHTML; }
     // 고르기 표시(개체 테두리·칸 칠하기)는 되돌리기 단계에 넣지 않는다
     src = src.replace(/ class="([^"]*)"/g, (m, c) => {
       if (!TRANSIENT.test(c)) return m;
@@ -752,7 +758,7 @@
     if (live.localName !== next.localName || live.namespaceURI !== next.namespaceURI) return false;
     if (live.attributes.length === next.attributes.length && Array.prototype.every.call(live.attributes,
       a => next.getAttribute(a.name) === a.value)) return true;
-    const layout = live.hasAttribute("data-hwp-ink") || /--hwp-(?:font-space|space|decoration)/.test(live.getAttribute("style") || "");
+    const layout = live.hasAttribute("data-hwp-ink") || /--hwp-(?:font-space|space|decoration|wrap|obj-gap|img-top)/.test(live.getAttribute("style") || "");
     if (!layout) return false;
     const shell = document.createElement("div");
     shell.append(live.cloneNode(false));
@@ -4958,7 +4964,7 @@
 
   // 윈도우 키 조합(Win+Shift+S 캡처 도구, Win+V 클립보드, Win+H 받아쓰기…)은 운영 체제 몫이다.
   // 크로미엄은 윈도우 키를 metaKey로 넘기므로, 앱의 어떤 단축키도 이를 Ctrl처럼 받지 않게 맨 앞에서 끊는다.
-  if (!isMac) {
+  if (!appleKeys) {
     window.addEventListener("keydown", (e) => { if (e.metaKey || e.key === "Meta" || e.key === "OS") e.stopImmediatePropagation(); }, true);
     window.addEventListener("keyup", (e) => { if (e.metaKey || e.key === "Meta" || e.key === "OS") e.stopImmediatePropagation(); }, true);
   }
@@ -4980,14 +4986,14 @@
     const ctrl = primaryModifier(e);
     if (ctrl && e.key === "F10") { e.preventDefault(); rememberRange(); insertSymbol(); return; }
     // 맥: ⌥⌘F 찾아 바꾸기, ⌘G·⇧⌘G 다음·이전 찾기(⌥를 누르면 e.key가 ƒ 같은 글자가 되니 자리로 본다)
-    if (isMac && ctrl && e.altKey && !e.shiftKey && e.code === "KeyF") { e.preventDefault(); rememberRange(); openFind(true); return; }
-    if (isMac && ctrl && !e.altKey && e.code === "KeyG" && window.MGFind) { e.preventDefault(); if (e.shiftKey) window.MGFind.prev(); else window.MGFind.next(); return; }
+    if (appleKeys && ctrl && e.altKey && !e.shiftKey && e.code === "KeyF") { e.preventDefault(); rememberRange(); openFind(true); return; }
+    if (appleKeys && ctrl && !e.altKey && e.code === "KeyG" && window.MGFind) { e.preventDefault(); if (e.shiftKey) window.MGFind.prev(); else window.MGFind.next(); return; }
     if (!ctrl || e.altKey) return;
     const k = e.key.toLowerCase();
     const map = {
       n: newDoc, o: () => openDoc(), s: () => saveDoc(e.shiftKey), p: printDoc, f: () => openFind(false), k: insertLink,
       // ⌘H는 맥에서 ‘문결 가리기’다. 찾아 바꾸기는 윈도우 Ctrl+H, 맥 ⌥⌘F
-      ...(isMac ? {} : { h: () => openFind(true) }),
+      ...(appleKeys ? {} : { h: () => openFind(true) }),
       "=": () => setZoom(ui.zoom + 10), "+": () => setZoom(ui.zoom + 10), "-": () => setZoom(ui.zoom - 10), "0": () => setZoom(100),
       enter: pageBreak, j: () => togglePanel("ai"),
     };

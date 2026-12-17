@@ -2442,7 +2442,14 @@ async function hangulToDoc(bytes, ext, { hangul, inflate, base64, randomUUID }) 
     // 줄 끝에서 마침표·닫는 따옴표·괄호가 앞 글자와 함께 다음 줄로 넘어가게 한다(한글의 금칙 처리). 영문 뒤에 붙는 전각·곡선 닫는 부호는 상자 안에 둔다.
     // 긴 URL이나 식별자를 통째로 inline-block에 넣으면 좁은 표 칸에서 다음 쪽으로 나뉘지 않는다.
     const latinWord = word => word.length > 64 || word === "&emsp;" || !/[A-Za-z0-9]/.test(word.replace(/&(?:quot|amp|lt|gt|#39);/g, "")) ? word : word.replace(/^([.,!?:;)\]}%]*)([^]+)$/, (_, head, rest) => `${head}<span class="hwp-word">${rest}</span>`);
-    const latinWords = text => ps.latinBreak && ps.latinBreak !== "KEEP_WORD" ? text : text.split(/(<[^>]*>)/).map(part => part.startsWith("<") ? part : part.replace(/[\x21-\x7e]+[\u2019\u201d\u2026\u00b7\u3001\u3002\u3009\u300b\u300d\u300f\u3011\uff01\uff09\uff0c\uff0e\uff1a\uff1b\uff1f\uff3d\uff5d]*/g, latinWord)).join("");
+    // 2.6.41: 띄어쓰기에서만 줄을 나누는 문단(어절 단위)은 영문·숫자가 든 어절을 통째로 묶는다. 브라우저는 keep-all이어도
+    // ‘조정환|(2015,’ ‘Sonnet)|내’처럼 한글과 괄호 사이에서 줄을 나누지만 한글은 어절 안에서 나누지 않는다
+    // 한글만으로 된 어절은 keep-all이 지키므로 그대로 두고, 부호·영문·숫자가 섞인 어절(‘<미디어서베이>,’ ‘양정애·유효선’)만 묶는다
+    // 끝에만 마침표·쉼표·닫는 부호가 붙은 한글 어절(‘않은데..’)은 브라우저도 그 앞에서 나누지 않으므로 묶지 않는다(상자가 많으면 줄 너비 반올림이 쌓인다)
+    const hangulOnly = word => /^[\uac00-\ud7a3\u1100-\u11ff\u3130-\u318f]+$/.test(word.replace(/(?:[.,!?:;)\]}%\u2026\u201d\u2019\u300d\u300f\u3009\u300b\uff09\uff0c\u3001\u3002\uff0e]|&(?:quot|#39);)+$/, ""));
+    const mixedWord = word => word.length > 64 || word === "&emsp;" || hangulOnly(word) ? word : word.replace(/^([.,!?:;)\]}%]*)([^]+)$/, (_, head, rest) => `${head}<span class="hwp-word">${rest}</span>`);
+    const wholeWords = part => part.split(/(\s+|&(?:emsp|ensp|nbsp|thinsp|#160|#8194|#8195);)/).map((t, i) => i % 2 || !t ? t : mixedWord(t)).join("");
+    const latinWords = text => ps.latinBreak && ps.latinBreak !== "KEEP_WORD" ? text : text.split(/(<[^>]*>)/).map(part => part.startsWith("<") ? part : ps.keepWord ? wholeWords(part) : part.replace(/[\x21-\x7e]+[\u2019\u201d\u2026\u00b7\u3001\u3002\u3009\u300b\u300d\u300f\u3011\uff01\uff09\uff0c\uff0e\uff1a\uff1b\uff1f\uff3d\uff5d]*/g, latinWord)).join("");
     for (const control of p.controls || []) {
       if (!controls.has(control.pos)) controls.set(control.pos, []);
       controls.get(control.pos).push(control);
